@@ -19,6 +19,10 @@ jobs:
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # Project flags are clang-only (-fcxx-exceptions), matching Apple clang locally and emcc.
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
       - name: Install CMake and Ninja

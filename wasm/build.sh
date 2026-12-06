@@ -4,7 +4,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/Library/Python/3.9/bin:$PATH"
-export EMSDK_PYTHON="${EMSDK_PYTHON:-$HOME/.local/share/uv/python/cpython-3.12-macos-x86_64-none/bin/python3.12}"
+_SE_PY="$HOME/.local/share/uv/python/cpython-3.12-macos-x86_64-none/bin/python3.12"   # local mac toolchain
+[ -z "${EMSDK_PYTHON:-}" ] && [ -x "$_SE_PY" ] && export EMSDK_PYTHON="$_SE_PY"
 command -v emcc >/dev/null 2>&1 || source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1
 VARIANTS=("$@")
 [ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=(simd-st simd-mt scalar-st)
