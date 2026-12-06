@@ -3,6 +3,7 @@
 #include "mem/malloc_counter.h"
 
 #include <cstdint>
+#include <initializer_list>
 
 using namespace se;
 
