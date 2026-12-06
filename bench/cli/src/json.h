@@ -12,19 +12,17 @@
 
 namespace bench {
 
+struct JsonMember;  // object entry; std::pair<std::string, Json> would need Json complete (libstdc++)
+
 struct Json {
   enum Type { Null, Bool, Num, Str, Arr, Obj } type = Null;
   bool b = false;
   double n = 0;
   std::string s;
   std::vector<Json> a;
-  std::vector<std::pair<std::string, Json>> o;
+  std::vector<JsonMember> o;
 
-  const Json* get(const std::string& k) const {
-    for (auto& kv : o)
-      if (kv.first == k) return &kv.second;
-    return nullptr;
-  }
+  const Json* get(const std::string& k) const;
   bool isNull() const { return type == Null; }
   std::string str(const std::string& k, const std::string& def = "") const {
     auto* v = get(k);
@@ -35,6 +33,18 @@ struct Json {
     return (v && v->type == Num) ? v->n : def;
   }
 };
+
+struct JsonMember {
+  std::string first;
+  Json second;
+  JsonMember(std::string k, Json v) : first(std::move(k)), second(std::move(v)) {}
+};
+
+inline const Json* Json::get(const std::string& k) const {
+  for (auto& kv : o)
+    if (kv.first == k) return &kv.second;
+  return nullptr;
+}
 
 class JsonParser {
  public:
