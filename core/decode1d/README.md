@@ -1,0 +1,33 @@
+# decode1d/
+
+**code128** (`code128.{h,cpp}`, `code128_tables.h`): the grayscale sub-pixel Code 128 reader (docs/04 §6a, P3.7;
+glare part of P4.4).
+
+- **Input:** the full-res Y8 frame, one `Candidate` (full-res), `Code128Options`, an optional glare mask (same
+  geometry and stride as the frame, nonzero = untrusted) and caller scratch (`decodeCode128ScratchBytes(opt)`,
+  266 KB with the defaults).
+- **Output:** `se::DecodeResult` (text, quad with p0→p1 along the reading direction, confidence, status) and an
+  optional `Code128Info`.
+- **Level 0 (edge stage):** N scanlines (default 10, each a mean of 5 rows) are sampled bilinearly straight from
+  the frame. The DoG derivative then gives extrema above a noise-adaptive threshold, which are refined to
+  sub-pixel, and each edge is moved to its local mid-level crossing (this removes the blur bias on narrow
+  elements). Then a beam search over symbols scored by e2e distances, with merged-narrow-element hypotheses, both
+  directions, start- and stop-anchored passes, and per-position voting across lines (glare stitching).
+- **Level 1 (model-based stage, heavy blur):** the profile is fitted as `a + c·(bars ⊗ Gaussian ⊗ box)`. It
+  finds the extent, N, the start code and the kernel from the start/stop patterns, then fits each symbol by
+  least-squares residual against all 103 candidates.
+- **Acceptance (zero false reads):**
+  - Only the cheapest completion of a pass may be accepted. The checksum verifies it and never selects among
+    alternatives.
+  - A single-line read must be strict (every e2e within 0.35 module).
+  - Soft reads need agreement between the two edge estimators, or ≥ 2 lines with clear per-symbol margins.
+  - Model-based reads need ≥ 2 agreeing lines with residual margins ≥ 25 noise variances.
+  - Stitched reads without a full line take the stop side only from stop anchors whose module unit is within
+    15% of the start anchors' unit (a stop-less pattern otherwise yields spurious stops at another scale).
+- **Inverted codes:** `Code128Options::invertPolarity` negates each sampled profile (light bars on dark).
+- **Cost (native Mac):** 0.07–0.2 ms per candidate for a clean read at level 0, 1–4 ms when level 0 fails on a
+  hard frame, and 3–6 ms at level 1. `timeUp()` is polled between scanlines.
+
+**tests/**: the Code 128 encoder and renderer (blur, contrast, noise, glare, rotation), the negative generator,
+the pipeline harness, the zxing baseline, `bench_decode1d` (rates / neg / timing / synth / fixtures / e2efile) and
+`synth_to_pgm.py` (agent C's PNG sets → PGM list).

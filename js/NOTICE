@@ -1,0 +1,23 @@
+web-scan-engine
+Copyright 2026 The web-scan-engine authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software:
+
+* zxing-cpp v3.2.0 (third_party/zxing-cpp)
+  Copyright 2016 Nu-book Inc., Copyright 2019-2026 Axel Waggershauser and the zxing-cpp
+  contributors; derived from ZXing, Copyright 2007-2026 ZXing authors.
+  Licensed under the Apache License, Version 2.0.
+  Local modifications are listed in third_party/PATCHES.md.
+
+* SIMDe v0.8.2 (third_party/simde, simde/wasm/simd128.h only; used by native builds)
+  Copyright (c) 2017-2023 Evan Nemerson and the SIMDe contributors.
+  Licensed under the MIT License (third_party/simde/LICENSE).
+
+* doctest 2.4.12 (third_party/doctest; test code only, not shipped)
+  Copyright (c) 2016-2023 Viktor Kirilov.
+  Licensed under the MIT License.
+
+Test data in core/tests/data/api/ is converted (PNG/WebP -> PGM) from the zxing-cpp
+blackbox test samples (third_party/zxing-cpp/test/samples), Apache License 2.0.

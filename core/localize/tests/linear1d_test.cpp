@@ -1,0 +1,103 @@
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <cstring>
+#include <vector>
+
+#include "decode1d/tests/harness.h"
+#include "doctest.h"
+#include "localize/linear1d.h"
+
+using namespace se;
+using namespace se::testgen;
+using namespace se::testh;
+
+TEST_CASE("cell tensors SIMD/scalar parity (bit-exact)") {
+  Rng r(11);
+  for (int w : {24, 37, 320, 641}) {
+    const int h = 29;
+    std::vector<uint8_t> img(size_t(w) * h);
+    for (auto& v : img) v = uint8_t(r.next());
+    ImageView iv{img.data(), w, h, w};
+    const int cw = (w + 7) / 8, ch = (h + 7) / 8;
+    std::vector<int32_t> a(size_t(3 * cw * ch)), b(a.size());
+    detail::cellTensorsScalar(iv, a.data());
+    detail::cellTensors(iv, b.data());
+    CHECK(std::memcmp(a.data(), b.data(), a.size() * 4) == 0);
+  }
+}
+
+static float angDiffDeg(float a, float b) {
+  float d = std::fmod(std::fabs(a - b), 3.14159265f);
+  if (d > 3.14159265f / 2) d = 3.14159265f - d;
+  return d * 180.f / 3.14159265f;
+}
+
+TEST_CASE("localizer finds rotated codes with correct angle and extent") {
+  for (float ang : {0.f, 20.f, 45.f, 90.f, 135.f}) {
+    RenderParams p;
+    p.angleDeg = ang;
+    p.modulePx = 2.f;
+    std::vector<uint8_t> codes;
+    encodeCode128("LOCALIZE-ME-01", 14, false, &codes);
+    std::vector<uint8_t> img(size_t(p.W) * p.H);
+    RenderInfo ri;
+    renderBars(codesToWidths(codes), p, img.data(), p.W, &ri);
+    ImageView v{img.data(), p.W, p.H, p.W};
+    Frame s;
+    downsample2x(v, &s);
+    ImageView sv = s.view();
+    std::vector<uint8_t> scr(localizeLinearScratchBytes(sv.w, sv.h));
+    Candidate c[4];
+    const int n = localizeLinear(sv, 2.f, estimateNoise(sv), c, 4, scr.data(), scr.size());
+    REQUIRE(n >= 1);
+    CHECK(angDiffDeg(c[0].angleRad, ri.angleRad) < 3.f);
+    const float len = std::hypot(c[0].quad.p[1].x - c[0].quad.p[0].x, c[0].quad.p[1].y - c[0].quad.p[0].y);
+    CHECK(len > 0.85f * ri.lengthPx);
+    CHECK(len < 1.3f * ri.lengthPx);
+    CHECK(c[0].kind == CandidateKind::Linear1D);
+  }
+}
+
+TEST_CASE("localizer: scratch too small, empty image") {
+  std::vector<uint8_t> img(320 * 180, 100);
+  ImageView v{img.data(), 320, 180, 320};
+  Candidate c[4];
+  std::vector<uint8_t> scr(localizeLinearScratchBytes(320, 180));
+  CHECK(localizeLinear(v, 4.f, 1.f, c, 4, scr.data(), 10) == -1);
+  CHECK(localizeLinear(v, 4.f, 1.f, c, 4, scr.data(), scr.size()) == 0);
+}
+
+TEST_CASE("localizer fixtures (core/tests/data/localize)") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/localize";
+  FILE* f = std::fopen((dir + "/manifest.txt").c_str(), "r");
+  REQUIRE(f);
+  char line[512];
+  int n = 0;
+  while (std::fgets(line, sizeof line, f)) {
+    if (line[0] == '#') continue;
+    char file[128], text[128];
+    float ang, mod, q[8];
+    if (std::sscanf(line, "%127s %127s %f %f %f %f %f %f %f %f %f %f", file, text, &ang, &mod, &q[0], &q[1], &q[2],
+                    &q[3], &q[4], &q[5], &q[6], &q[7]) != 12)
+      continue;
+    Frame fr;
+    REQUIRE(readPGM((dir + "/" + file).c_str(), &fr));
+    Frame s;
+    downsample2x(fr.view(), &s);
+    ImageView sv = s.view();
+    std::vector<uint8_t> scr(localizeLinearScratchBytes(sv.w, sv.h));
+    Candidate c[4];
+    const int nc = localizeLinear(sv, 2.f, estimateNoise(sv), c, 4, scr.data(), scr.size());
+    INFO(file);
+    REQUIRE(nc >= 1);
+    CHECK(angDiffDeg(c[0].angleRad, ang) < 2.f);
+    // candidate center within 10 px of the true center
+    float gx = 0, gy = 0, cx = 0, cy = 0;
+    for (int k = 0; k < 4; ++k) gx += q[2 * k], gy += q[2 * k + 1], cx += c[0].quad.p[k].x, cy += c[0].quad.p[k].y;
+    CHECK(std::hypot(gx - cx, gy - cy) / 4 < 10.f);
+    ++n;
+  }
+  std::fclose(f);
+  CHECK(n == 2);
+}

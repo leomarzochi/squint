@@ -1,0 +1,25 @@
+# core/decode2d: QR finder, soft sampler, erasure-aware decode, fusion
+
+Owner: agent E (wave 1), agent H (wave 2: finder speed, ROI entry point, see status/H.md). Spec: docs/04 §2c, §5 (2D), §6c; roadmap P3.3, P3.8, P4.3, P4.4 (2D), P4.5.
+
+| File | What | In → out | Cost (native, this Mac) |
+|---|---|---|---|
+| `qr_finder.{h,cpp}` | P3.3 finder-pattern localizer: 15x15 mean threshold from running column sums (SIMD; 5x5-block mean in flat blocks), SIMD run-boundary scan, 1:1:3:1:1 row runs ±50 %, vertical/horizontal/diagonal cross-checks, clustering, right-isoceles triples validated by both timing patterns (run counts must agree), 2-finder + inferred third (side or diagonal) | Y8 (usually 1/2 downsample) → `se::Candidate` (Matrix2D, full-res quad TL,TR,BR,BL, `moduleEstimatePx`) | ~0.8 ms WASM / ~1.0 ms native at 640x360 (status/H.md); `localizeQRInRois` = same on ROI crops (+ optional 2x bicubic) |
+| `qr_sampler.{h,cpp}` | P3.8 grid fit + soft sampling: finder centres (+ perspective guess from per-finder module sizes), alignment-pattern NCC template search (all of them for v≥7, LS homography + IDW residual field), timing-pattern per-row/column offsets, 3x3 bilinear footprint (0.5 module), 7x7-module light/dark threshold, soft bits int8, glare erasures (>30 % of the footprint masked, or saturated when no mask) | frame + finder triple + version → `QrGrid` | |
+| `qr_decode.{h,cpp}` | `decodeQR`: finder refinement at the quad corners, orientation hypotheses, version from finder geometry + timing run count + version info (±1 at effort 1), soft format decoding (both mirror orientations), codeword extraction through the placement map, RS per block: hard, then glare erasures, then least-confident codewords as erasures (accepted only with `minSlack` parity to spare), zxing bit-stream decoding. `QrSoftCodewords` export and `QrFusionAccumulator` (P4.5) | frame + Candidate (+ glare mask) → `se::DecodeResult` | |
+| `qr_tables.{h,cpp}`, `qr_version_table.inc` | versions/EC blocks (generated from zxing's QRVersion.cpp), format/version BCH words, masks, function map, placement, block map | | |
+| `qr_geom.h` | homography fit (DLT, normalised), inverse, bilinear sampling | | |
+| `qr_zxing_bridge.{h,cpp}` | the only TU that includes zxing headers (compiled with exceptions): RS block decode with erasures, bit-stream decode (patch E-1) | | |
+| `tests/` | test encoder (byte mode, v1-40), renderer + degradations, scene generator, zxing reference reader, unit tests, `qr_bench` | | |
+
+Scratch: `localizeQRScratchBytes(w,h)` (integral + block ranges + binary image, ~1.2 MB at 640x360) and
+`decodeQRScratchBytes(maxVersion)` (~0.4 MB for v40). No heap allocation in our code; zxing allocates in
+`ReedSolomonDecode` (librscpp vectors) and `DecodeBitStream` (ByteArray/Content/std::string).
+
+Helpers duplicated locally (dedupe later): block min/max (qr_finder.cpp), bilinear
+sampling and homography (qr_geom.h).
+
+Wave 3 (agent K): `localizeQR` skips the half-res level when level 0 already has a strong timing-verified
+triple (all finders < 4.5 px modules); ~-20% localizeQR time on the 300-scene set. `decodeQR`: re-sample
+variants before the bottom-right anchor search; `QrOptions::maxAnchorRing` (auto: 1 ring live, 4 still).
+Native-only profiling counters `qr::g_stats` (`SE_QR_STATS=1` prints them at exit).

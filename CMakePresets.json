@@ -1,0 +1,43 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "native-debug",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SE_VARIANT": "native", "SE_DEBUG_MALLOC_COUNTER": "ON" }
+    },
+    {
+      "name": "native-release",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "SE_VARIANT": "native" }
+    },
+    {
+      "name": "wasm-base",
+      "hidden": true,
+      "inherits": "base",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    { "name": "wasm-simd-st",   "inherits": "wasm-base", "cacheVariables": { "SE_VARIANT": "simd-st" } },
+    { "name": "wasm-simd-mt",   "inherits": "wasm-base", "cacheVariables": { "SE_VARIANT": "simd-mt" } },
+    { "name": "wasm-scalar-st", "inherits": "wasm-base", "cacheVariables": { "SE_VARIANT": "scalar-st" } }
+  ],
+  "buildPresets": [
+    { "name": "native-debug", "configurePreset": "native-debug" },
+    { "name": "native-release", "configurePreset": "native-release" },
+    { "name": "wasm-simd-st", "configurePreset": "wasm-simd-st" },
+    { "name": "wasm-simd-mt", "configurePreset": "wasm-simd-mt" },
+    { "name": "wasm-scalar-st", "configurePreset": "wasm-scalar-st" }
+  ],
+  "testPresets": [
+    { "name": "native-debug", "configurePreset": "native-debug", "output": { "outputOnFailure": true } },
+    { "name": "native-release", "configurePreset": "native-release", "output": { "outputOnFailure": true } },
+    { "name": "wasm-simd-st", "configurePreset": "wasm-simd-st", "output": { "outputOnFailure": true } }
+  ]
+}

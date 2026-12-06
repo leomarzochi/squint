@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clip replay</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #fff; --fg: #111; --muted: #666; --line: #ccc; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #999; --line: #333; } }
+      body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+      video { width: 320px; max-width: 100%; background: #000; }
+      pre { white-space: pre-wrap; border: 1px solid var(--line); padding: 8px; max-height: 50vh; overflow: auto; }
+      small { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <h1>Clip replay</h1>
+    <small>Feeds a .seclip / .y4m through a fake camera (canvas.captureStream) into the real Scanner + worker.</small>
+    <div class="row">
+      <input type="file" id="file" accept=".seclip,.y4m" />
+      <select id="clipSel"><option value="">— served clips —</option></select>
+      <select id="backend">
+        <option value="zxing">zxing-wasm</option>
+        <option value="se">ours (se)</option>
+        <option value="native">BarcodeDetector</option>
+      </select>
+      <label>speed <input id="speed" type="number" value="1" step="0.25" min="0.1" style="width: 4em" /></label>
+      <button id="run">Run</button>
+    </div>
+    <video id="video" muted playsinline></video>
+    <pre id="out">idle</pre>
+    <script type="module" src="./src/replay.ts"></script>
+  </body>
+</html>

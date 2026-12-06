@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Scan Engine Demo</title>
+    <style>
+      :root {
+        --bg: #f6f6f4; --fg: #16181a; --muted: #686d73; --panel: #ffffff; --line: #d9dadb;
+        --accent: #0b7a52; --accent-fg: #fff; --warn: #b3261e; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) { --bg: #111315; --fg: #e8e9ea; --muted: #9aa0a6; --panel: #1b1e21; --line: #2c3035; --accent: #2fbf86; --accent-fg: #06140e; --warn: #f2867e; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+      header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+      header h1 { font-size: 16px; margin: 0 8px 0 0; }
+      select, button, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+      button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+      button:disabled { opacity: 0.5; }
+      button.pulse { animation: pulse 1s infinite; border-color: var(--accent); }
+      @keyframes pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent); } }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; padding: 12px 16px; }
+      @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+      #stage { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; max-height: 70vh; width: 100%; }
+      #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+      .panel h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+      #results { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+      #results li { border-bottom: 1px solid var(--line); padding: 6px 0; word-break: break-all; }
+      #results small { color: var(--muted); display: block; }
+      #telemetry { font: 12px/1.5 var(--mono); white-space: pre; overflow-x: auto; margin: 0; }
+      .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+      .row input[type="text"] { flex: 1 1 140px; min-width: 0; }
+      #status { color: var(--muted); font-size: 12px; }
+      #status.err { color: var(--warn); }
+      .rec-on { color: var(--warn); font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>web-scan-engine</h1>
+      <label>Backend
+        <select id="backend">
+          <option value="se">ours (se)</option>
+          <option value="zxing">zxing-wasm</option>
+          <option value="native">BarcodeDetector</option>
+        </select>
+      </label>
+      <label>Torch
+        <select id="torchMode"><option value="manual">manual</option><option value="auto">auto</option><option value="off">off</option></select>
+      </label>
+      <button id="start" class="primary">Start camera</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="torch" disabled>Torch</button>
+      <label><input type="checkbox" id="debug" checked /> debug</label>
+      <span id="status"></span>
+    </header>
+    <main>
+      <div>
+        <div id="stage"><video id="video" muted playsinline></video><canvas id="overlay"></canvas></div>
+        <div id="caps" style="color: var(--muted); font-size: 12px; margin-top: 6px"></div>
+      </div>
+      <aside>
+        <section class="panel">
+          <h2>Results</h2>
+          <ul id="results"></ul>
+        </section>
+        <section class="panel" id="debugPanel">
+          <h2>Telemetry</h2>
+          <pre id="telemetry">—</pre>
+        </section>
+        <section class="panel">
+          <h2>Record clip (.seclip)</h2>
+          <div class="row"><input type="text" id="tags" placeholder="tags: dim, glare, motion, small…" /></div>
+          <div class="row"><input type="text" id="expected" placeholder="expected text (optional)" />
+            <select id="expectedSym"><option value="qr">qr</option><option value="code128">code128</option></select></div>
+          <div class="row"><input type="text" id="notes" placeholder="notes (lux, distance, label…)" /></div>
+          <div class="row">
+            <label>max s <input type="number" id="maxSec" value="6" min="1" max="20" style="width: 4em" /></label>
+            <label><input type="checkbox" id="recordOnly" /> record only (no decode)</label>
+          </div>
+          <div class="row"><button id="rec" disabled>● Record</button><span id="recInfo"></span></div>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

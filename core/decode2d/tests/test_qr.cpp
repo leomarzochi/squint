@@ -1,0 +1,257 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "doctest.h"
+#include "decode2d/qr_decode.h"
+#include "decode2d/qr_finder.h"
+#include "frame/frame_ops.h"
+#include "decode2d/tests/qr_scene.h"
+#include "decode2d/tests/qr_synth.h"
+#include "decode2d/tests/zx_ref.h"
+
+using namespace se;
+using namespace se::qrtest;
+namespace se::qr { extern int g_debug; }
+int dbgOn() { return std::getenv("QRDBG") != nullptr; }
+
+namespace {
+struct Frame {
+  int w = 640, h = 360;
+  std::vector<uint8_t> y8;
+  ImageView view() { return {y8.data(), w, h, w}; }
+};
+
+Frame renderScene(const QrSymbol& sym, float modPx, float angle, float tx, float ty, uint32_t seed) {
+  Frame f;
+  std::mt19937 rng(seed);
+  Img img{f.w, f.h, std::vector<float>(static_cast<size_t>(f.w) * f.h)};
+  fillBackground(img, rng, 60, 200, 30);
+  RenderParams rp;
+  rp.modToPix = placeSymbol(sym.dim, modPx, f.w * 0.5f, f.h * 0.5f, angle, tx, ty);
+  renderQR(sym, rp, img);
+  addNoise(img, rng, 2.0f);
+  toY8(img, f.y8);
+  return f;
+}
+
+std::vector<uint8_t>& scratch() {
+  static std::vector<uint8_t> s(std::max(localizeQRScratchBytes(1280, 720), decodeQRScratchBytes(40)));
+  return s;
+}
+
+bool localizeAndDecode(Frame& f, const QrOptions& opt, std::string* text, int* nCand = nullptr) {
+  Candidate c[8];
+  const int n = localizeQR(f.view(), 1.0f, c, 8, scratch().data(), scratch().size());
+  if (nCand) *nCand = n;
+  for (int i = 0; i < n; ++i) {
+    DecodeResult r = decodeQR(f.view(), c[i], opt, nullptr, scratch().data(), scratch().size());
+    if (r.status == Status::Ok) {
+      text->assign(r.text, r.textLen);
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+TEST_CASE("qr: clean synthetic codes v1-v10 localize + decode") {
+  int ok = 0, total = 0;
+  for (int v = 1; v <= 10; ++v)
+    for (int ec = 0; ec < 4; ec += 3) {
+      QrSymbol sym;
+      std::string text = "https://example.com/v" + std::to_string(v) + "?ec=" + std::to_string(ec);
+      while (!encodeQR(text, ec, v, -1, &sym)) text.pop_back();
+      const float mod = std::min(5.0f, 300.0f / (sym.dim + 8));
+      Frame f = renderScene(sym, mod, 0.3f * v, 0, 0, 100 + v);
+      std::string got;
+      int nc = 0;
+      ++total;
+      if (localizeAndDecode(f, QrOptions{}, &got, &nc) && got == text) ++ok;
+      else {
+        MESSAGE("v" << v << " ec" << ec << " failed, candidates=" << nc);
+        namespace sq = se::qr;
+        extern int dbgOn();
+        if (dbgOn()) {
+          Candidate c[8];
+          const int n = localizeQR(f.view(), 1.0f, c, 8, scratch().data(), scratch().size());
+          for (int i = 0; i < n; ++i) {
+            std::printf(" cand %d score %.2f mod %.2f quad (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f) (%.0f,%.0f)\n", i, c[i].score, c[i].moduleEstimatePx,
+              c[i].quad.p[0].x, c[i].quad.p[0].y, c[i].quad.p[1].x, c[i].quad.p[1].y, c[i].quad.p[2].x, c[i].quad.p[2].y, c[i].quad.p[3].x, c[i].quad.p[3].y);
+            sq::g_debug = 1;
+            decodeQR(f.view(), c[i], QrOptions{}, nullptr, scratch().data(), scratch().size());
+            sq::g_debug = 0;
+          }
+          char fn[256];
+          std::snprintf(fn, sizeof fn, "/tmp/claude-501/qr_v%d_ec%d.pgm", v, ec);
+          writePgm(fn, f.y8, f.w, f.h);
+        }
+      }
+    }
+  CHECK(ok == total);
+}
+
+TEST_CASE("qr: multi-frame fusion decodes when no single glared frame does") {
+  SceneParams p;
+  p.minVersion = p.maxVersion = 5;
+  p.ecLevel = 0;  // L: 26 EC codewords per 134-codeword block
+  p.modPx = 5;
+  p.maxAngle = 0.3f;
+  p.glare = 2;
+  p.glareFrac = 0.18f;
+  const float spots[3][2] = {{11, 27}, {27, 11}, {27, 27}};  // module coords, no point is glared in all 3
+  static QrSoftCodewords soft;
+  static QrFusionAccumulator acc;
+  acc.reset();
+  std::string truth;
+  int singleOk = 0;
+  for (int fidx = 0; fidx < 3; ++fidx) {
+    std::mt19937 rng(4242);  // same scene, only the glare spot moves
+    Scene s;
+    float at[2] = {spots[fidx][0], spots[fidx][1]};
+    makeScene(p, rng, &s, at);
+    truth = s.text;
+    // candidate as a tracker would supply it (quad + module size)
+    Candidate c;
+    const float d = static_cast<float>(s.sym.dim);
+    c.quad.p[0] = s.modToPix.mapF(0, 0);
+    c.quad.p[1] = s.modToPix.mapF(d, 0);
+    c.quad.p[2] = s.modToPix.mapF(d, d);
+    c.quad.p[3] = s.modToPix.mapF(0, d);
+    c.kind = CandidateKind::Matrix2D;
+    c.moduleEstimatePx = 5;
+    ImageView v{s.y8.data(), s.w, s.h, s.w};
+    QrOptions opt;
+    opt.effort = 1;
+    DecodeResult r = decodeQR(v, c, opt, s.glare.data(), scratch().data(), scratch().size(), &soft);
+    if (r.status == Status::Ok) ++singleOk;
+    REQUIRE(soft.version == 5);
+    CHECK(acc.add(soft));
+    // zxing on the same frame
+    std::string zt;
+    CHECK(zxingReadQR(s.y8.data(), s.w, s.h, &zt) == 0);
+  }
+  CHECK(singleOk == 0);
+  CHECK(acc.frames() == 3);
+  DecodeResult fused = acc.tryDecode(QrOptions{});
+  REQUIRE(fused.status == Status::Ok);
+  CHECK(std::string(fused.text, fused.textLen) == truth);
+}
+
+TEST_CASE("qr: golden fixed images in core/tests/data/decode2d decode to the expected text") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode2d";
+  FILE* f = std::fopen((dir + "/expected.tsv").c_str(), "r");
+  REQUIRE(f != nullptr);
+  char line[8192];
+  int total = 0, ok = 0;
+  while (std::fgets(line, sizeof line, f)) {
+    char name[128], hex[8000];
+    int glare = 0;
+    if (std::sscanf(line, "%127s %d %7999s", name, &glare, hex) != 3) continue;
+    std::string truth;
+    for (size_t i = 0; hex[i] && hex[i + 1]; i += 2) {
+      const char b[3] = {hex[i], hex[i + 1], 0};
+      truth.push_back(static_cast<char>(std::strtol(b, nullptr, 16)));
+    }
+    std::vector<uint8_t> y8, mask;
+    int w = 0, h = 0;
+    REQUIRE(readPgm((dir + "/" + name).c_str(), y8, &w, &h));
+    if (glare) glareMask(y8, w, h, mask);
+    ImageView v{y8.data(), w, h, w};
+    Candidate c[8];
+    const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+    QrOptions opt;
+    opt.effort = 1;
+    bool hit = false;
+    for (int i = 0; i < n && !hit; ++i) {
+      DecodeResult r = decodeQR(v, c[i], opt, glare ? mask.data() : nullptr, scratch().data(), scratch().size());
+      if (r.status == Status::Ok) {
+        CHECK(std::string(r.text, r.textLen) == truth);  // never a wrong read
+        hit = true;
+      }
+    }
+    ++total;
+    if (hit) ++ok;
+    else MESSAGE("golden image not decoded: " << name);
+  }
+  std::fclose(f);
+  CHECK(total >= 15);
+  CHECK(ok == total);
+}
+
+TEST_CASE("qr finder binarizer: SIMD path is bit-exact with its scalar reference") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode2d";
+  std::mt19937 rng(7);
+  std::vector<uint8_t> a, b;
+  for (int t = 0; t < 26; ++t) {
+    std::vector<uint8_t> y8;
+    int w = 0, h = 0;
+    if (t < 22) {
+      char name[64];
+      std::snprintf(name, sizeof name, "/qr_%02d.pgm", t);
+      if (!readPgm((dir + name).c_str(), y8, &w, &h)) continue;
+    } else {  // odd sizes, random content, flat + noise patches
+      w = 97 + t * 13, h = 61 + t * 7;
+      y8.resize(static_cast<size_t>(w) * h);
+      for (size_t i = 0; i < y8.size(); ++i) y8[i] = (i / w) % 40 < 20 ? 128 + rng() % 5 : rng() & 255;
+    }
+    ImageView v{y8.data(), w, h, w};
+    a.assign(y8.size(), 7);
+    b.assign(y8.size(), 9);
+    qr::binarizeForTest(v, scratch().data(), scratch().size(), a.data(), 0);
+    qr::binarizeForTest(v, scratch().data(), scratch().size(), b.data(), 1);
+    CHECK(a == b);
+  }
+}
+
+TEST_CASE("qr: localizeQRInRois finds the code inside an ML-style ROI") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode2d";
+  std::vector<uint8_t> y8;
+  int w = 0, h = 0;
+  REQUIRE(readPgm((dir + "/qr_00.pgm").c_str(), y8, &w, &h));
+  ImageView v{y8.data(), w, h, w};
+  Candidate full[8];
+  const int nf = localizeQR(v, 1.0f, full, 8, scratch().data(), scratch().size());
+  REQUIRE(nf > 0);
+  // ROI = the true quad in full-res coords of a 2x frame (scaleToFull 2), jittered like an ML box
+  Candidate roi = full[0];
+  for (PointF& p : roi.quad.p) { p.x = p.x * 2 + 6; p.y = p.y * 2 - 4; }
+  Candidate c[8];
+  const int n = localizeQRInRois(v, 2.0f, &roi, 1, c, 8, scratch().data(), scratch().size());
+  REQUIRE(n > 0);
+  for (int k = 0; k < 4; ++k) {
+    CHECK(std::fabs(c[0].quad.p[k].x - 2 * full[0].quad.p[k].x) < 3.0f);
+    CHECK(std::fabs(c[0].quad.p[k].y - 2 * full[0].quad.p[k].y) < 3.0f);
+  }
+  // decode from the ROI candidate mapped back to img coords
+  Candidate back = c[0];
+  for (PointF& p : back.quad.p) { p.x *= 0.5f; p.y *= 0.5f; }
+  back.moduleEstimatePx *= 0.5f;
+  QrOptions opt;
+  CHECK(decodeQR(v, back, opt, nullptr, scratch().data(), scratch().size()).status == Status::Ok);
+}
+
+TEST_CASE("qr: inverted (light-on-dark) code reads after invertImage") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode2d";
+  std::vector<uint8_t> y8;
+  int w = 0, h = 0;
+  REQUIRE(readPgm((dir + "/qr_00.pgm").c_str(), y8, &w, &h));
+  for (auto& p : y8) p = static_cast<uint8_t>(255 - p);  // light-on-dark scene
+  ImageView v{y8.data(), w, h, w};
+  Candidate c[8];
+  QrOptions opt;
+  int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+  bool direct = false;
+  for (int i = 0; i < n; ++i) direct |= decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size()).status == Status::Ok;
+  CHECK_FALSE(direct);
+  invertImage(v, v);  // the cascade's inverted-polarity step
+  n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+  bool ok = false;
+  for (int i = 0; i < n && !ok; ++i) ok = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size()).status == Status::Ok;
+  CHECK(ok);
+}

@@ -1,0 +1,6 @@
+# core/preprocess (`preprocess.h`)
+docs/04 §1, §4, §5 mask, §6b on Y8 views. Scratch comes from `Arena`, with no heap allocation.
+computeStats (input: the 1/4 downsample), percentileStretch / stretchLut / gammaLut / applyLut, claheLite, sauvola / sauvolaWithIntegral (Sauvola + Wolf, binary or threshold-map output), glareMask (+ bloom ring), temporalDenoise (subpixel registered average), estimateMotionPsf, wienerDeblur1D (any angle), gaussianDeblur, Fft.
+Timings: `se_kernel_bench` (native and `node se_kernel_bench.js`), with results in `status/A.md`.
+
+Wave 3 (agent L): `estimateBlurLength1D` (blind box-length sweep scored by two-level separability, for 1D crops with vertical bars), a binarity-sweep length inside `estimateMotionPsf` (it is used on two-level crops, and when a 1D crop is passed with a scan-direction hint), a gradient-regularized Wiener gain (`H / (H^2 + 1/snr + 0.025 |D|^2)`) shared by `wienerDeblur1D` and `gaussianDeblur`, and `smoothAlongBars` (a vertical box mean for low-contrast 1D crops). Costs: the 1D sweep is about 30 FFT pairs on one profile (< 0.5 ms for a 600 px crop). The 2D sweep is 30 x 8 FFT pairs of at most 256 points (about 1–2 ms native). `smoothAlongBars` is one pass (about 0.05 ms for 600x64).

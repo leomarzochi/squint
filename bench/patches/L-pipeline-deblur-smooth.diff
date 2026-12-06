@@ -1,0 +1,86 @@
+--- a/core/api/pipeline.cpp	2026-11-28 01:08:20
++++ b/core/api/pipeline.cpp	2026-11-28 01:18:41
+@@ -346,7 +346,7 @@
+ }
+ 
+ // 1D deblur on a rotated crop with the bars vertical (Wiener along the scan, i.e. along x).
+-bool c128DeblurRotated(Ctx& x, const Item& it, DecodeResult* r, bool* gs1) {
++bool c128DeblurRotated(Ctx& x, const Item& it, DecodeResult* r, bool* gs1, bool smooth = false) {
+   se_engine* e = x.e;
+   const geom::Homography H = geom::Homography::fromQuad(it.c.quad);
+   if (!H.ok) return false;
+@@ -368,9 +368,17 @@
+   const float contrast = std::max(8.f, static_cast<float>(x.st.p98 - x.st.p2));
+   const float nz = std::max(1.f, x.noiseFull);
+   const float snr = clampf((contrast / nz) * (contrast / nz), 30.f, 1000.f);
+-  const MotionPsf psf = estimateMotionPsf(crop, e->arena, 0.f);  // motion along the scan hurts 1D
+   Status s;
+-  if (psf.lengthPx >= 2.5f && psf.confidence > 0.2f)
++  MotionPsf psf;
++  if (smooth) {
++    int sp2 = 0, sp98 = 255; float smean = 0;
++    cropStats(crop, &sp2, &sp98, &smean);
++    if (sp98 - sp2 >= 90) return false;  // normal contrast: nothing to gain
++    s = smoothAlongBars(crop, dst, clampi(outH / 8, 2, 5), e->arena);
++  } else
++    psf = estimateMotionPsf(crop, e->arena, 0.f);  // motion along the scan hurts 1D
++  if (smooth) {
++  } else if (psf.lengthPx >= 2.5f && psf.confidence > 0.2f)
+     s = wienerDeblur1D(crop, dst, 0.f, psf.lengthPx, snr, e->arena);
+   else
+     s = gaussianDeblur(crop, dst, 1.6f, snr, e->arena);
+@@ -389,6 +397,20 @@
+   (void)sy;
+   *r = runC128(x, dst, c, 0, nullptr, false, nullptr, gs1);
+   if (r->status != Status::Ok && x.still) *r = runC128(x, dst, c, 1, nullptr, false, nullptr, gs1);
++  if (r->status != Status::Ok && (x.still || !e->sched.hasDeadline() || e->sched.canAfford(e->cost.estimate(Stage::ZxingRoi, kpx)))) {
++    zx::Options o;
++    o.symMask = SE_SYM_CODE128;
++    o.tryHarder = x.still;
++    o.maxSymbols = 1;
++    uint32_t fl = 0;
++    if (zx::readBarcodes(dst, o, r, &fl, 1) > 0) {
++      r->status = Status::Ok;
++      r->confidence = 0.85f;
++      if (gs1) *gs1 = (fl & zx::kFlagGs1) != 0;
++    } else {
++      r->status = Status::NotFound;
++    }
++  }
+   if (r->status != Status::Ok) return false;
+   for (int i = 0; i < 4; ++i) {
+     const float u = r->quad.p[i].x / outW * (1 + 2 * ax) - ax, v = r->quad.p[i].y / outH * (1 + 2 * by) - by;
+@@ -462,10 +484,17 @@
+     case kC1Blur:
+       *r = runC128(x, x.frame, it.c, 1, glareFor(x), true, nullptr, &gs1);
+       return finish1D(r->status == Status::Ok);
++    case kC2Stretch:
++      if (c128DeblurRotated(x, it, r, &gs1, true)) {
++        *source = kSrcCrop;
++        return finish1D(true);
++      }
++      [[fallthrough]];
+     case kC6Deblur:
++      if (step == kC2Stretch) goto stretchStep;
+       *source = kSrcCrop;
+       return finish1D(c128DeblurRotated(x, it, r, &gs1));
+-    case kC2Stretch:
++    stretchStep:
+     case kC3Clahe:
+     case kC4Sauvola:
+     case kC5Upsample:
+@@ -530,6 +559,14 @@
+       *source = step == kQ7Temporal ? kSrcTemporal : kSrcCrop;
+       const int effort = (step == kQ5Upsample || step == kQ6Deblur || it.fromMl) ? (it.fromMl ? 2 : 1) : 0;
+       *r = runQr(x, img, candInCrop(it.c, b, s), effort, nullptr, false, nullptr);
++      if (r->status != Status::Ok && step == kQ6Deblur) {
++        // The blurred-frame candidate is often off: re-find the finders on the deblurred crop.
++        const size_t bytes = localizeQRScratchBytes(img.w, img.h);
++        uint8_t* scr = static_cast<uint8_t*>(e->arena.alloc(bytes));
++        Candidate tmp[3];
++        const int n = scr ? localizeQR(img, 1.f, tmp, 3, scr, bytes) : 0;
++        for (int i = 0; i < n && r->status != Status::Ok; ++i) *r = runQr(x, img, tmp[i], 1, nullptr, false, nullptr);
++      }
+       if (r->status != Status::Ok) return false;
+       resultFromCrop(*r, b, s);
+       return true;

@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>se-bench report</title><style>
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#6b6b70;--line:#e3e3e8;--good:#1a7f37;--bad:#c62828;--badbg:#fde8e8;--goodbg:#e6f4ea;--head:#f6f6f8}
+@media (prefers-color-scheme: dark){:root{--bg:#161618;--fg:#ececf0;--mut:#9a9aa3;--line:#2e2e33;--good:#5fd38a;--bad:#ff7b7b;--badbg:#3a1d1d;--goodbg:#173322;--head:#1f1f23}}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;margin:24px 16px}
+h1{font-size:20px;margin:0 0 4px} .mut{color:var(--mut)} table{border-collapse:collapse;margin:16px 0;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:4px 10px;text-align:right;white-space:nowrap} th{background:var(--head);position:sticky;top:0}
+td.b,th.b{text-align:left} .wrap{overflow-x:auto} .bad{background:var(--badbg);color:var(--bad);font-weight:600}
+.up{color:var(--good)} .down{color:var(--bad)} .bar{display:inline-block;height:8px;background:currentColor;opacity:.35;margin-left:6px;vertical-align:middle}
+tr.sum td{font-weight:600;border-top:2px solid var(--line)}
+</style></head><body>
+<h1>se-bench report</h1><div class=mut>
+<div><b>baseline</b>: engine <code>zxing-vanilla</code>, suite <code>zxing</code>, 2026-11-27T08:52:18, threads 1</div>
+<div><b>ours · ours-zxing.json</b>: engine <code>ours</code>, suite <code>zxing</code>, 2026-11-27T18:57:33, threads 1</div>
+<div>Regression rule: read rate &minus;2.0 pts, p95 +5% (and +0.5 ms), new false reads.</div></div>
+<div class=wrap><table><tr><th class=b rowspan=2>bucket</th>
+<th colspan=4>baseline</th>
+<th colspan=5>ours · ours-zxing.json</th>
+</tr><tr>
+<th>read %</th><th>false</th><th>med ms</th><th>p95 ms</th>
+<th>read %</th><th>false</th><th>med ms</th><th>p95 ms</th>
+<th>&Delta; read</th>
+</tr>
+<tr class=''><td class=b>zxing-code128-1</td><td class='' title=''>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>1.67</td><td class=''>7.18</td><td class='' title=''>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>1.53</td><td class=''>4.53</td><td class=''>+0.0</td></tr>
+<tr class=''><td class=b>zxing-code128-2</td><td class='' title=''>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>0.67</td><td class=''>0.90</td><td class='' title='p95 +215%'>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>1.23</td><td class='bad'>2.84</td><td class=''>+0.0</td></tr>
+<tr class=''><td class=b>zxing-none-1</td><td class='' title=''>-<span class=bar style='width:0px'></span></td><td class=''>0</td><td>3.46</td><td class=''>4.93</td><td class='' title='p95 +2439%'>-<span class=bar style='width:0px'></span></td><td class=''>0</td><td>68.88</td><td class='bad'>125.17</td><td>-</td></tr>
+<tr class=''><td class=b>zxing-none-2</td><td class='' title=''>-<span class=bar style='width:0px'></span></td><td class=''>0</td><td>2.26</td><td class=''>2.95</td><td class='' title='p95 +4558%'>-<span class=bar style='width:0px'></span></td><td class=''>0</td><td>42.85</td><td class='bad'>137.36</td><td>-</td></tr>
+<tr class=''><td class=b>zxing-qrcode-1</td><td class='' title=''>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>0.52</td><td class=''>2.18</td><td class='' title='p95 +1057%'>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>2.90</td><td class='bad'>25.18</td><td class=''>+0.0</td></tr>
+<tr class=''><td class=b>zxing-qrcode-2</td><td class='' title=''>91.7<span class=bar style='width:55px'></span></td><td class=''>0</td><td>0.77</td><td class=''>2.81</td><td class='' title='p95 +1736%'>97.2<span class=bar style='width:58px'></span></td><td class=''>0</td><td>2.53</td><td class='bad'>51.51</td><td class='up'>+5.5</td></tr>
+<tr class=''><td class=b>zxing-qrcode-3</td><td class='' title=''>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>0.62</td><td class=''>1.67</td><td class='' title='p95 +441%'>100.0<span class=bar style='width:60px'></span></td><td class=''>0</td><td>1.68</td><td class='bad'>9.01</td><td class=''>+0.0</td></tr>
+<tr class=''><td class=b>zxing-qrcode-4</td><td class='' title=''>62.5<span class=bar style='width:37px'></span></td><td class=''>0</td><td>0.54</td><td class=''>0.68</td><td class='' title='p95 +3433%'>91.7<span class=bar style='width:55px'></span></td><td class=''>0</td><td>1.11</td><td class='bad'>24.16</td><td class='up'>+29.2</td></tr>
+<tr class='sum'><td class=b>HARD (excl. clean/angle-0/small-3px/negatives)</td><td class='' title=''>92.4<span class=bar style='width:55px'></span></td><td class=''>0</td><td>0.72</td><td class=''>3.69</td><td class='' title=''>98.1<span class=bar style='width:58px'></span></td><td class=''>0</td><td>2.21</td><td class=''>98.29</td><td class='up'>+5.7</td></tr>
+<tr class='sum'><td class=b>OVERALL</td><td class='' title=''>92.4<span class=bar style='width:55px'></span></td><td class=''>0</td><td>0.72</td><td class=''>3.69</td><td class='' title=''>98.1<span class=bar style='width:58px'></span></td><td class=''>0</td><td>2.21</td><td class=''>98.29</td><td class='up'>+5.7</td></tr>
+</table></div>
+<h2 style='font-size:16px'>Read rate by symbology</h2><div class=wrap><table><tr><th class=b>bucket</th>
+<th>qr<br><span class=mut>baseline</span></th>
+<th>code128<br><span class=mut>baseline</span></th>
+<th>qr<br><span class=mut>ours · ours-zxing.json</span></th>
+<th>code128<br><span class=mut>ours · ours-zxing.json</span></th>
+</tr>
+<tr><td class=b>zxing-code128-1</td>
+<td>-</td>
+<td>100.0</td>
+<td>-</td>
+<td>100.0</td>
+</tr>
+<tr><td class=b>zxing-code128-2</td>
+<td>-</td>
+<td>100.0</td>
+<td>-</td>
+<td>100.0</td>
+</tr>
+<tr><td class=b>zxing-none-1</td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr><td class=b>zxing-none-2</td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+</tr>
+<tr><td class=b>zxing-qrcode-1</td>
+<td>100.0</td>
+<td>-</td>
+<td>100.0</td>
+<td>-</td>
+</tr>
+<tr><td class=b>zxing-qrcode-2</td>
+<td>91.7</td>
+<td>-</td>
+<td>97.2</td>
+<td>-</td>
+</tr>
+<tr><td class=b>zxing-qrcode-3</td>
+<td>100.0</td>
+<td>-</td>
+<td>100.0</td>
+<td>-</td>
+</tr>
+<tr><td class=b>zxing-qrcode-4</td>
+<td>62.5</td>
+<td>-</td>
+<td>91.7</td>
+<td>-</td>
+</tr>
+</table></div></body></html>
