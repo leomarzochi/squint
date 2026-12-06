@@ -15,6 +15,7 @@
   <img alt="WASM SIMD128" src="https://img.shields.io/badge/WASM-SIMD128-654ff0">
   <img alt="Engine size" src="https://img.shields.io/badge/engine-~400%20KB%20gz-2dd4bf">
   <img alt="Symbologies" src="https://img.shields.io/badge/codes-QR%20%7C%20Code%20128-0f172a">
+  <a href="https://github.com/leomarzochi/squint/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leomarzochi/squint/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 ---

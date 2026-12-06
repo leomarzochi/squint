@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EMSDK_VERSION: "7.0.1"
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CMake and Ninja
+        run: |
+          python3 -m pip install --user "cmake>=3.25" ninja
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: cmake --preset native-release
+      - name: Build
+        run: cmake --build build/native-release -j "$(nproc)"
+      - name: Test
+        run: ctest --test-dir build/native-release --output-on-failure -j "$(nproc)"
+
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install CMake and Ninja
+        run: |
+          python3 -m pip install --user "cmake>=3.25" ninja
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - run: emcc --version
+      - name: Configure (simd-st)
+        run: cmake --preset wasm-simd-st
+      - name: Build (simd-st), warnings in our code are errors
+        run: |
+          set -o pipefail
+          cmake --build build/wasm-simd-st -j "$(nproc)" 2>&1 | tee build-wasm.log
+          if grep -E '(^|/)(core|wasm|bench)/[^ ]*: warning:' build-wasm.log; then
+            echo "::error::warnings in project code (AGENTS.md: no warnings at -Wall -Wextra)"
+            exit 1
+          fi
+      - name: Test under node
+        run: ctest --test-dir build/wasm-simd-st --output-on-failure
+      - name: Build engine variants (dist/engine)
+        run: wasm/build.sh
+      - name: Smoke test engines under node
+        run: |
+          for v in simd-st scalar-st; do
+            node wasm/smoke_test.mjs "dist/engine/engine-$v.js" core/tests/data/api
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: dist/engine
+          if-no-files-found: error
+          retention-days: 7
+
+  js:
+    runs-on: ubuntu-latest
+    needs: wasm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: js/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: dist/engine
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run size
