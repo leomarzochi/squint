@@ -50,11 +50,13 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
   - *Result (C):* `se-bench` with the zxing-vanilla + ours adapters, JSON, log2 per-stage histograms, the hard aggregate and loadavg. The quick suite takes about 35 s per engine. `--ml-only` was added by I in wave 2.
 - [x] **P2.4 Browser clip replayer**: a `captureStream` fake camera, playback at the recorded fps, collecting results with timestamps.
   - *Result (B):* `bench/web` replay with a `captureStream` fake camera at the recorded timestamps, Playwright, `.seclip`/`.y4m`. 14/14 synthetic runs read, 0 wrong.
+- [ ] **P2.5 Comparators (open source only):** zxing-wasm, ZBar (`zbar-wasm`), jsQR, quagga2. Commercial SDKs are dropped (their benchmarking terms are unclear).
 - [ ] **P2.6 Record the real clips** (≥ 150) on the 3 reference phones. The condition tags follow [07](07-benchmark-and-qa.md).
   - **Owner-only:** agents have no phones. Use the demo record mode.
 - [x] **P2.7 Report generator** (HTML table, diff against a baseline JSON, regression flags).
   - *Result (C):* `bench/report/report.py` → HTML, diff against a baseline JSON, flags above 2% read rate or above 5% p95, and a loadavg warning.
 
+*Phase gate:* the baseline report exists for every open-source comparator on all buckets. This is the scoreboard. zxing: done (`bench/report/baselines/`). ZBar, jsQR, quagga2: to do.
 
 ## P3: Classic pipeline
 **Depends on:** P2.3.
@@ -125,6 +127,7 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
 - [ ] **P6.6 Optional WebGL2 luma path** and the WebGPU ML backend experiment.
 - [ ] **P6.7 Robustness:** worker crash restart, camera unplug or permission revoke, tab visibility pause.
 
+*Phase gate:* all the [07](07-benchmark-and-qa.md#acceptance-gates) P6 gates are met on all reference devices. **Owner-only:** devices.
 
 ## P7: Packaging & docs
 - [ ] **P7.1 npm package** (ESM, types, the WASM files and worker as assets, `wasmBaseUrl` docs).

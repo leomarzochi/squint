@@ -1,6 +1,7 @@
 # `.seclip` clip format (version 1)
 
 Raw luminance clips for the browser replay harness (`replay.html`), the demo's record mode and the
+open-source comparators. It is deliberately trivial: a JSON header followed by uncompressed Y8 frames.
 
 Reader/writer: `js/src/clip.ts` (`ClipWriter`, `decodeSeclip`, `decodeY4m`, `decodeClip`).
 Node writer: `bench/web/scripts/gen-synthetic-clips.mjs`.

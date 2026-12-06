@@ -62,6 +62,7 @@ export async function replayClip(clip: ClipData, name: string, backend: BackendK
     crossOriginIsolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
   };
   // Our scanner gets the fake stream via attach({stream}); the getUserMedia override (installFakeGetUserMedia)
+  // is for unmodified third-party flows (comparators), where lens re-selection cannot restart it.
   const cam: FakeCamera = createClipCamera(clip, { speed: opts.speed ?? 1 });
   let scanner: Scanner | null = null;
   const stages: Record<StageName, number[]> = { ingest: [], stats: [], track: [], localize: [], decode: [], total: [] };

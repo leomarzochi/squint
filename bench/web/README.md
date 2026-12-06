@@ -22,7 +22,7 @@ npm run dev                             # http://localhost:8891/replay.html (pic
   after `npx playwright install chromium`.
 - `--speed 2` replays at 2x. TTFR is then in wall-clock ms, not clip ms.
 - Clip format: [CLIP_FORMAT.md](CLIP_FORMAT.md). Real clips come from the demo's record mode.
-  terms before publishing any numbers.**
+- Comparators are open-source scanners only (docs/07).
 
 Known limitation: in headless desktop Chrome on macOS, `BarcodeDetector.detect()` never settles, so
 `native` shows `framesProcessed: 0`. On clips longer than 5 s, the worker watchdog reports it as

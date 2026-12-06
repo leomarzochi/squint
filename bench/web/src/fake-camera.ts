@@ -1,5 +1,6 @@
 // Fake camera: plays a decoded clip into a canvas.captureStream(0) track at the recorded timestamps.
 // installFakeGetUserMedia() overrides navigator.mediaDevices.getUserMedia/enumerateDevices so any
+// unmodified scanner (ours, or an open-source comparator) receives the same stream.
 import type { ClipData } from "web-scan-engine/clip";
 
 export interface FakeCamera {

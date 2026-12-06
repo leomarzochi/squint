@@ -30,8 +30,11 @@ No algorithm change is accepted without numbers. The benchmark exists before the
 - **Native CLI** (`bench/cli`): `se-bench --suite {quick,full} --engine {ours,zxing} --out report.json`. Runs in CI on every PR (the `quick` suite is about 2k images and takes under 2 min).
 - **Browser harness** (`bench/web`): replays clips through the *real* worker and WASM at the recorded fps, using a canvas `captureStream()` as a fake camera feeding `MediaStreamTrackProcessor`. It runs on the devices via Playwright on Android (`adb` + Chrome remote debugging), or by hand.
 - **Comparators:**
+  Open-source projects only. Commercial SDKs are not benchmarked, because their license terms on benchmarking are unclear.
   - `zxing-wasm` (vanilla zxing-cpp in WASM): the baseline.
-  - native `BarcodeDetector` on Android Chrome.
+  - ZBar (`zbar-wasm`): QR + Code 128.
+  - `jsQR`: QR only.
+  - `quagga2`: Code 128 only.
 - **Report** (`bench/report`): an HTML table of buckets × engines, with diffs against the main branch and a regression flag (above 2% read rate or above 5% p95).
 
 ## Acceptance gates
@@ -41,6 +44,7 @@ No algorithm change is accepted without numbers. The benchmark exists before the
 | P3 | ≥ vanilla zxing on **every** bucket; +15 pts overall on the hard synthetic buckets |
 | P4 | ≥ 85% read rate on the `dark-0.15`, `glare-large`, `blur-motion-8px` buckets; clip TTFR p50 ≤ 600 ms in the dim set |
 | P5 | ML localizer recall ≥ 95% at ≤ 0.5 FP per frame on the hold-out real frames; total latency within budget |
+| P6 | beat every open-source comparator on every hard real-clip bucket, with ≥ 85% read rate on the hard real clips; false-read < 1e-5 on the 1M negatives; all size and latency budgets met on all reference devices |
 
 ## Testing pyramid
 - C++ unit tests per kernel and algorithm (SIMD vs scalar parity, synthetic known-answer images).

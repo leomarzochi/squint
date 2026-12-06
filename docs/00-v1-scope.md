@@ -14,3 +14,4 @@ Decided by the project owner on 2026-11-26.
 ## What cannot be done by agents on this machine
 - On-device measurements (tier-low Android, iPhone): agents produce the harness and desktop numbers. The owner runs device passes.
 - Recording real clips (P2.6): the demo's record mode is built; the owner records.
+- Comparisons are against open-source scanners only (see [07](07-benchmark-and-qa.md)). Commercial SDKs are not benchmarked.
