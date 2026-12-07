@@ -333,6 +333,10 @@ TEST_CASE("glareMask: saturated disk, dilation, bloom ring, SIMD parity") {
       else if (d <= R + 5) v.row(y)[x] = static_cast<uint8_t>(252 - (d - R) * 26);  // blooming falloff
     }
   GlareParams p;
+  // Mechanics only (threshold, dilation, bloom). A lone saturated disk on a flat field is locally the
+  // same as a white dot on overexposed gray print, so the paper rule is off here; it is covered by
+  // the fixture test below.
+  p.structureDark = 0;
   float ratio = glareMask(v, m, f.arena, p);
   CHECK(ratio > 0);
   CHECK(m.at(cx, cy) == 255);
@@ -528,6 +532,87 @@ ImageView loadPgm(Fixture& f, const char* name) {
   return v;
 }
 }  // namespace
+
+namespace {
+// Masked fraction of dst inside [x0, x1) x [y0, y1).
+double maskedIn(const ImageView& m, int x0, int y0, int x1, int y1) {
+  int n = 0, k = 0;
+  for (int y = y0; y < y1; ++y)
+    for (int x = x0; x < x1; ++x, ++n) k += m.at(x, y) ? 1 : 0;
+  return n ? static_cast<double>(k) / n : 0;
+}
+}  // namespace
+
+// Fixtures: core/tests/data/preprocess/gen_glare_fixtures.py (240x180; geometry printed by the script).
+TEST_CASE("glareMask: overexposed paper is not glare, specular blobs and stripes are") {
+  Fixture f;
+  for (bool simd : {false, true}) {
+    auto run = [&](const ImageView& v, const ImageView& m) {
+      return simd ? glareMaskSimd(v, m, f.arena) : glareMaskScalar(v, m, f.arena);
+    };
+    {  // QR (21 modules x 6 px at 57,27) on paper clipped at 255, ink lifted to ~90
+      const ImageView v = loadPgm(f, "glare_overexp_qr.pgm");
+      ImageView m = f.img(v.w, v.h);
+      REQUIRE(run(v, m) >= 0);
+      const double in = maskedIn(m, 57, 27, 57 + 126, 27 + 126);
+      CHECK_MESSAGE(in < 0.03, "overexposed QR masked " << in);
+    }
+    {  // Code 128-like bars (2 px modules, x 20..206, y 50..130), blurred, paper clipped
+      const ImageView v = loadPgm(f, "glare_overexp_c128.pgm");
+      ImageView m = f.img(v.w, v.h);
+      REQUIRE(run(v, m) >= 0);
+      const double in = maskedIn(m, 20, 50, 206, 130);
+      CHECK_MESSAGE(in < 0.03, "overexposed Code 128 masked " << in);
+    }
+    {  // specular blob (centre 114,90, saturated core r ~14) over a normally exposed QR
+      const ImageView v = loadPgm(f, "glare_blob_qr.pgm");
+      ImageView m = f.img(v.w, v.h);
+      REQUIRE(run(v, m) >= 0);
+      int n = 0, k = 0;
+      for (int y = 90 - 12; y <= 90 + 12; ++y)
+        for (int x = 114 - 12; x <= 114 + 12; ++x)
+          if (std::hypot(x - 114, y - 90) <= 12) ++n, k += m.at(x, y) ? 1 : 0;
+      CHECK_MESSAGE(k >= 0.95 * n, "blob core masked " << k << "/" << n);
+      CHECK(maskedIn(m, 0, 0, 40, 40) == 0);
+    }
+    {  // narrow diagonal stripe x = 97 + 0.6 (y - 27), core half-width ~4.5 px, across the QR.
+       // Spec: stripe-core pixels in 8x8 blocks whose ink is washed out (no pixel < 185) are masked;
+       // blocks that still show ink are left to the decoders (they read partly washed modules better
+       // than erasures: synth glare-large / glare-stripe A/B, status/R.md).
+      const ImageView v = loadPgm(f, "glare_stripe_qr.pgm");
+      ImageView m = f.img(v.w, v.h);
+      REQUIRE(run(v, m) >= 0);
+      auto washed = [&](int x, int y) {
+        for (int yy = y / 8 * 8; yy < y / 8 * 8 + 8 && yy < v.h; ++yy)
+          for (int xx = x / 8 * 8; xx < x / 8 * 8 + 8 && xx < v.w; ++xx)
+            if (v.at(xx, yy) < 185) return false;
+        return true;
+      };
+      int n = 0, k = 0;
+      for (int y = 27; y < 27 + 126; ++y)
+        for (int dx = -2; dx <= 2; ++dx) {
+          const int x = static_cast<int>(std::lround(97 + 0.6 * (y - 27))) + dx;
+          if (!washed(x, y)) continue;
+          ++n;
+          k += m.at(x, y) ? 1 : 0;
+        }
+      CHECK(n >= 100);
+      CHECK_MESSAGE(k >= 0.95 * n, "stripe core (washed blocks) masked " << k << "/" << n);
+    }
+  }
+  // scalar / SIMD parity of the paper rule on every fixture, also at odd widths (block tails)
+  for (const char* name : {"glare_overexp_qr.pgm", "glare_overexp_c128.pgm", "glare_blob_qr.pgm", "glare_stripe_qr.pgm"}) {
+    const ImageView full = loadPgm(f, name);
+    for (int w : {full.w, 203, 37}) {
+      const ImageView v{full.data, w, full.h - 11, full.stride};
+      ImageView a = f.img(w, v.h), b = f.img(w, v.h);
+      const float ra = glareMaskScalar(v, a, f.arena), rb = glareMaskSimd(v, b, f.arena);
+      CHECK(ra == rb);
+      auto mm = se::parity::compare(a, b);
+      CHECK_MESSAGE(mm.ok, name << " w " << w << ": " << se::parity::describe(mm));
+    }
+  }
+}
 
 TEST_CASE("estimateBlurLength1D: blind along-scan length of a motion-blurred Code 128 crop") {
   Fixture f;

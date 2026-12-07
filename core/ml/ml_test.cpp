@@ -9,6 +9,7 @@
 #include "doctest.h"
 #include "ml/kernels.h"
 #include "ml/localizer.h"
+#include "ml/model.h"
 
 namespace {
 
@@ -209,8 +210,8 @@ bool readFile(const char* path, std::vector<uint8_t>& out) {
 
 TEST_CASE("graph parity vs reference_infer.py (bit-exact, saved vectors)") {
   std::vector<uint8_t> in, exp;
-  REQUIRE(readFile(SE_TEST_DATA_DIR "/ml/parity_inputs_v1.u8", in));
-  REQUIRE(readFile(SE_TEST_DATA_DIR "/ml/parity_expected_v1.i32", exp));
+  REQUIRE(readFile(SE_TEST_DATA_DIR SE_ML_PARITY_INPUTS, in));
+  REQUIRE(readFile(SE_TEST_DATA_DIR SE_ML_PARITY_EXPECTED, exp));
   const size_t inBytes = kInW * kInH, outN = kGridW * kGridH * kHeadC;
   const size_t count = in.size() / inBytes;
   REQUIRE(count >= 20);
@@ -234,7 +235,7 @@ TEST_CASE("graph parity vs reference_infer.py (bit-exact, saved vectors)") {
 
 TEST_CASE("runLocalizer: arguments, no heap, candidates") {
   std::vector<uint8_t> in;
-  REQUIRE(readFile(SE_TEST_DATA_DIR "/ml/parity_inputs_v1.u8", in));
+  REQUIRE(readFile(SE_TEST_DATA_DIR SE_ML_PARITY_INPUTS, in));
   std::vector<uint8_t> scratch(localizerScratchBytes() + 1);
   se::Candidate cands[8];
   se::ImageView bad{in.data(), 100, 120, 160};
@@ -316,9 +317,14 @@ TEST_CASE("calibrated FP filter: strong code components pass, weak clutter blobs
   const float fp = se::ml::calibratedCodeProb(0.34f, 0.42f, 4, 0.90f, 0.28f, 1.4f, 0.62f, 0.99f, true);
   CHECK(tp > 0.5f);
   CHECK(fp < se::ml::defaultLocalizerParams().minCalibrated);
-  // monotone in the mean code probability
-  CHECK(se::ml::calibratedCodeProb(0.6f, 0.8f, 20, 0.9f, 0.6f, 1.5f, 0.8f, 0.9f, false) >
+  // monotone: non-decreasing in mean / peak code probability (calibrate.py pins negative fits to 0),
+  // strictly increasing in the mean probability of the component's kind
+  CHECK(se::ml::calibratedCodeProb(0.6f, 0.8f, 20, 0.9f, 0.6f, 1.5f, 0.8f, 0.9f, false) >=
         se::ml::calibratedCodeProb(0.4f, 0.8f, 20, 0.9f, 0.6f, 1.5f, 0.8f, 0.9f, false));
+  CHECK(se::ml::calibratedCodeProb(0.6f, 0.9f, 20, 0.9f, 0.6f, 1.5f, 0.8f, 0.9f, false) >=
+        se::ml::calibratedCodeProb(0.6f, 0.7f, 20, 0.9f, 0.6f, 1.5f, 0.8f, 0.9f, false));
+  CHECK(se::ml::calibratedCodeProb(0.6f, 0.8f, 20, 0.9f, 0.7f, 1.5f, 0.8f, 0.9f, false) >
+        se::ml::calibratedCodeProb(0.6f, 0.8f, 20, 0.9f, 0.5f, 1.5f, 0.8f, 0.9f, false));
   // off by default for plain-constructed params (old behaviour)
   CHECK(se::ml::LocalizerParams{}.minCalibrated == 0.f);
 }

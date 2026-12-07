@@ -7,14 +7,14 @@
 
 #include "ml/kernels.h"
 #include "ml/localizer.h"
-#include "ml/weights_v1.h"
+#include "ml/model.h"
 
 using namespace se::ml;
 
 int main(int argc, char** argv) {
   const int iters = argc > 1 ? std::atoi(argv[1]) : 300;
   std::vector<uint8_t> in(kInW * kInH * 24, 0);
-  if (FILE* f = std::fopen(SE_TEST_DATA_DIR "/ml/parity_inputs_v1.u8", "rb")) {
+  if (FILE* f = std::fopen(SE_TEST_DATA_DIR SE_ML_PARITY_INPUTS, "rb")) {
     in.resize(std::fread(in.data(), 1, in.size(), f));
     std::fclose(f);
   }
@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
     std::sort(s.begin(), s.end());
     std::printf("%s: min %.3f ms, median %.3f, p10 %.3f, p90 %.3f (%d iters), scratch %zu B, weights %d B\n",
                 scalar ? "scalar" : "simd", s[0], s[s.size() / 2], s[s.size() / 10], s[s.size() * 9 / 10], iters,
-                localizerScratchBytes(), v1::kWeightBytes);
+                localizerScratchBytes(), model::kWeightBytes);
   }
 #if SE_ML_HAVE_SIMD
   // per-layer profile (SIMD kernels called directly on the layer table)
@@ -46,8 +46,8 @@ int main(int argc, char** argv) {
     double tl[32] = {0};
     const int reps = 200;
     for (int r = 0; r < reps; ++r) {
-      for (int i = 0; i < v1::kNumLayers; ++i) {
-        const LayerDesc& L = v1::kLayers[i];
+      for (int i = 0; i < model::kNumLayers; ++i) {
+        const LayerDesc& L = model::kLayers[i];
         const auto t0 = std::chrono::steady_clock::now();
         switch (L.op) {
           case LayerOp::Stem: conv3x3s2c1_simd(in.data(), kInW, kInH, kInW, L.w, L.bias, L.mult, L.shift, L.coutPad, a.data()); break;
@@ -61,8 +61,8 @@ int main(int argc, char** argv) {
         tl[i] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       }
     }
-    for (int i = 0; i < v1::kNumLayers; ++i) {
-      const LayerDesc& L = v1::kLayers[i];
+    for (int i = 0; i < model::kNumLayers; ++i) {
+      const LayerDesc& L = model::kLayers[i];
       std::printf("  layer %2d op %d %3d->%3d s%d d%d %3dx%3d: %.3f ms\n", i, int(L.op), L.cin, L.cout, L.stride, L.dilation, L.outW, L.outH, tl[i] / reps);
     }
   }

@@ -32,10 +32,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", default="v1")
     ap.add_argument("--cell-thr", type=float, default=0.25)
+    ap.add_argument("--version", type=int, default=1)
     a = ap.parse_args()
     ct = a.cell_thr
     models = {"fp32": lambda im: run_fp32(os.path.join(RUNS, a.run, "fp32.pt"), im),
-              "int8": lambda im: run_int8(os.path.join(HERE, "model_v1.json"), im)}
+              "int8": lambda im: run_int8(os.path.join(HERE, "model_v%d.json" % a.version), im)}
     res = {}
     for name, fn in models.items():
         im, _, _, meta = load_cache("val_syn")
@@ -48,7 +49,7 @@ def main():
             if data.startswith("bench"):
                 r[data + "/bucket"] = at_threshold(collect(outs, meta, ct, by_bucket=True), thr)
         res[name] = r
-    print("# v1 localizer eval (cell threshold %.2f; score threshold from val_syn: fp32 %.3f, int8 %.3f)\n" % (
+    print("# %s localizer eval" % a.run + " (cell threshold %.2f; score threshold from val_syn: fp32 %.3f, int8 %.3f)\n" % (
         ct, res["fp32"]["threshold"], res["int8"]["threshold"]))
     for data in ("val_syn", "eval_fb", "bench_synth-quick"):
         print("## %s\n" % data)

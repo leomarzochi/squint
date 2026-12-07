@@ -6,12 +6,11 @@
 #include <cstdlib>
 
 #include "ml/kernels.h"
-#include "ml/weights_v1.h"
+#include "ml/model.h"
 
 namespace se::ml {
 namespace {
 
-namespace model = se::ml::v1;
 
 constexpr size_t kAlign = 64;
 
@@ -35,7 +34,7 @@ LocalizerParams defaultLocalizerParams() {
   LocalizerParams p;
   p.cellThreshold = model::kDefaultCellThreshold;
   p.minScore = model::kDefaultMinScore;
-  p.minCalibrated = 0.05f;  // val_syn/quick/eval_fb: negatives FP/frame -40..-48%, recall -0.4..-0.6 pts
+  p.minCalibrated = model::kDefaultMinCalibrated;  // calibrate.py operating point (export.py --min-calib)
   p.calibMinCells = 0;
 #if !defined(__EMSCRIPTEN__)  // native tuning / A-B only
   if (const char* v = std::getenv("SE_ML_CALIB")) p.minCalibrated = static_cast<float>(std::atof(v));
@@ -120,11 +119,12 @@ se::Status runLocalizerGraph(const se::ImageView& in, int32_t* headOut, uint8_t*
 
 float calibratedCodeProb(float score, float peak, int cells, float kindFrac, float kindProb, float aspect, float orientMag,
                          float orientCoh, bool is2D) {
-  // Logistic regression, fitted on val_syn components with score >= 0 (K, wave 3; mlfeat/mllr scripts in status/K.md).
-  const float z = 7.942236f * score + 3.061048f * peak + 0.082799f * std::log(static_cast<float>(cells > 0 ? cells : 1)) -
-                  4.948300f * kindFrac + 6.332239f * kindProb + 0.422394f * std::fmin(aspect, 4.f) -
-                  1.089800f * std::fmin(orientMag, 1.5f) + 0.890320f * orientCoh + 0.592430f * (is2D ? 1.f : 0.f) -
-                  6.189848f;
+  // Logistic regression over component features, fitted per model by ml/localizer/calibrate.py (agent R;
+  // agent K's wave-3 feature set). Weights live in the generated weights header.
+  const float f[9] = {score, peak, std::log(static_cast<float>(cells > 0 ? cells : 1)), kindFrac, kindProb,
+                      std::fmin(aspect, 4.f), std::fmin(orientMag, 1.5f), orientCoh, is2D ? 1.f : 0.f};
+  float z = model::kCalibB;
+  for (int i = 0; i < 9; ++i) z += model::kCalibW[i] * f[i];
   return 1.f / (1.f + std::exp(-z));
 }
 

@@ -72,12 +72,20 @@ Status smoothAlongBars(const ImageView& src, const ImageView& dst, int radius, A
 struct GlareParams {
   uint8_t threshold = 245;  // saturated if Y >= threshold
   int dilate = 2;           // square dilation radius (px)
+  int openRadius = 1;       // opening of the saturated set before dilation (drops noise speckles); 0 = off
   int bloomRadius = 2;      // extra ring around the dilated mask checked for blooming
   int bloomGrad = 0;        // ring pixel masked if |gx| + |gy| >= bloomGrad; 0 disables
-  // Overexposed paper is not glare: an 8x8 block that holds saturated pixels AND clearly dark pixels
-  // (Y < structureDark) still shows the print (ink is visible), so its mask is cleared. Specular glare
-  // washes everything out, so glare blocks have no dark pixels. 0 disables (wave-1 behaviour).
+  // Overexposed paper is not glare. Per 8x8 block, over a (2*paperTileRadius+1)^2-block tile: if the
+  // tile shows ink (min Y < structureDark) and holds no paper plateau (fewer than plateauFrac of its
+  // pixels are flat -- |gx|+|gy| < plateauGrad -- and lie in [mid(ink, 255), threshold)), the paper
+  // itself is the saturation level and the block's mask is cleared. Specular glare is added light:
+  // the paper around it stays unsaturated (a plateau), or the ink under it is washed out (no dark
+  // pixel). structureDark = 0 disables (wave-1 behaviour).
   uint8_t structureDark = 185;
+  int paperTileRadius = 2;    // blocks: ink tile 40x40 px
+  int plateauTileRadius = 4;  // blocks: plateau tile 72x72 px (must exceed the glare halo width)
+  int plateauGrad = 20;
+  float plateauFrac = 0.03f;
 };
 // dst = 255 where masked, 0 elsewhere. Returns the masked fraction (0..1), -1 on error.
 float glareMask(const ImageView& src, const ImageView& dst, Arena& scratch, const GlareParams& p = {});

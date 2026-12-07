@@ -1408,5 +1408,9 @@ constexpr int kNumLayers = 16;
 constexpr float kDefaultCellThreshold = 0.2500f;
 constexpr float kDefaultMinScore = 0.3140f;  // eval operating point (FP/frame <= 0.5)
 constexpr int kWeightBytes = 33936;
+// FP filter, calibrate.py on val_syn (agent K, wave 3): features score, peak, log_cells, kind_frac, kind_prob, aspect_min4, orient_mag_min1.5, orient_coh, is2d
+static const float kCalibW[9] = {7.942236f, 3.061048f, 0.082799f, -4.948300f, 6.332239f, 0.422394f, -1.089800f, 0.890320f, 0.592430f};
+constexpr float kCalibB = -6.189848f;
+constexpr float kDefaultMinCalibrated = 0.0500f;
 
 }  // namespace se::ml::v1

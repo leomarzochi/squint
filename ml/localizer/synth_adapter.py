@@ -42,12 +42,43 @@ def train_conditions(rng):
     return sym, c, sorted(set(names))
 
 
+def train_small_conditions(rng):
+    """Agent R (v2): small codes. Module 0.9 .. 2.6 px at 640x480 (0.22 .. 0.65 px at 160x120), never
+    resized to fit, with the usual degradations at reduced strength (a tiny code under 12 px blur is
+    not a detection target); 10% negatives."""
+    if rng.random() < 0.10:
+        return None, dict(CONDITIONS["negatives"]), ["negatives"]
+    c = random_conditions(rng, RENDER)
+    c["module_px"] = float(math.exp(rng.uniform(math.log(0.9), math.log(2.6))))
+    c["module_px_fixed"] = True
+    if "motion_px" in c:
+        c["motion_px"] = float(c["motion_px"]) * 0.35
+    if "defocus_sigma" in c:
+        c["defocus_sigma"] = float(c["defocus_sigma"]) * 0.5
+    c["tilt_deg"] = min(float(c.get("tilt_deg", 0.0)), 25.0)
+    names = ["small"] + [k for k, key in (("blur", "motion_px"), ("blur", "defocus_sigma"), ("glare", "glare"),
+                                         ("dark", "exposure"), ("lowcontrast", "contrast")) if key in c]
+    sym = "qr" if rng.random() < 0.5 else "code128"
+    return sym, c, sorted(set(names))
+
+
+def train_neg_conditions(rng):
+    """Agent R (v2): hard negatives (barcode-lookalike clutter always on) under the training mix."""
+    c = random_conditions(rng, RENDER)
+    c.update({"negative": True, "hard_negatives": 1.0 if rng.random() < 0.8 else 0.3})
+    return None, c, ["negatives"]
+
+
 def synth_render(rng, symbology, conditions, size):
     """Same call shape as fallback_data.render_sample. `conditions` is a synth condition dict, or a
     bucket name from CONDITIONS, or the string "train" (random training mix)."""
     names = None
     if conditions == "train":
         symbology, conditions, names = train_conditions(rng)
+    elif conditions == "train_small":
+        symbology, conditions, names = train_small_conditions(rng)
+    elif conditions == "train_neg":
+        symbology, conditions, names = train_neg_conditions(rng)
     elif isinstance(conditions, str):
         conditions = CONDITIONS[conditions]
     img, labels = render_sample(rng, symbology or "qr", conditions, RENDER)
