@@ -24,9 +24,14 @@ glare part of P4.4).
   - Model-based reads need ≥ 2 agreeing lines with residual margins ≥ 25 noise variances.
   - Stitched reads without a full line take the stop side only from stop anchors whose module unit is within
     15% of the start anchors' unit (a stop-less pattern otherwise yields spurious stops at another scale).
+- **Level-1 chunking (agent N):** with `Code128Options::resume` (`Code128Resume`, caller-owned, ~9 KB) the
+  model-based stage is split into chunks of ~0.1–0.5 ms (extent-search slices, kernel-fit steps, 4 symbols) with
+  `timeUp()` polled between them. A cut-off call returns `OutOfBudget` (`Code128Info::suspended`) and the next call
+  continues (the edge line, ~0.15 ms, is re-run). On the same frame the result equals one uninterrupted call
+  (`bench_decode1d l1chunk`: 0 mismatches); on a later frame a run in progress is re-aligned on its scanline's edges.
 - **Inverted codes:** `Code128Options::invertPolarity` negates each sampled profile (light bars on dark).
 - **Cost (native Mac):** 0.07–0.2 ms per candidate for a clean read at level 0, 1–4 ms when level 0 fails on a
-  hard frame, and 3–6 ms at level 1. `timeUp()` is polled between scanlines.
+  hard frame, and 3–6 ms at level 1. `timeUp()` is polled between scanlines (and between level-1 chunks).
 
 **tests/**: the Code 128 encoder and renderer (blur, contrast, noise, glare, rotation), the negative generator,
 the pipeline harness, the zxing baseline, `bench_decode1d` (rates / neg / timing / synth / fixtures / e2efile) and

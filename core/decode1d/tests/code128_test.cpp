@@ -289,6 +289,33 @@ TEST_CASE("code128 level-1 chunking: chunked == one call; resumes on a shifted f
       REQUIRE(r.status == Status::Ok);
       CHECK(std::string(r.text, size_t(r.textLen)) == row.text);
     }
+    // frames alternate between the original and the moved code while the candidate stays put (localizer
+    // jitter): a run in progress is re-aligned on the edges of its scanline
+    for (int allow : {2, 5}) {
+      INFO("alternating, allow " << allow);
+      Code128Resume rs;
+      ChunkGate g;
+      g.allow = allow;
+      Code128Options oc = o;
+      oc.timeUp = &ChunkGate::hook;
+      oc.timeUpCtx = &g;
+      oc.resume = &rs;
+      DecodeResult r;
+      int realigned = 0, restarted = 0;
+      for (int call = 0; call < 4000; ++call) {
+        g.polls = 0;
+        Code128Info inf;
+        r = decodeCode128((call & 1) ? v2 : v, c, oc, nullptr, scr.data(), scr.size(), &inf);
+        realigned += inf.realigned > 0;
+        restarted += inf.realigned < 0;
+        if (r.status != Status::OutOfBudget) break;
+      }
+      MESSAGE(row.file << " alternating frames, allow " << allow << ": realigned " << realigned << " restarted " << restarted);
+      CHECK(realigned >= 3);
+      CHECK(restarted <= realigned / 4);
+      REQUIRE(r.status == Status::Ok);
+      CHECK(std::string(r.text, size_t(r.textLen)) == row.text);
+    }
     // direction changed (other candidate): saved progress is dropped, the run starts over
     {
       Code128Resume rs;

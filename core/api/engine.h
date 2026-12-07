@@ -80,12 +80,18 @@ struct WeakRead {
 
 // Chunked Code 128 level 1 (decode1d Code128Resume), one slot per tracker slot: progress saved when
 // the deadline cut the model-based stage, continued on the same track within kC1ResumeFrames frames.
-constexpr uint32_t kC1ResumeFrames = 3;
+constexpr uint32_t kC1ResumeFrames = 15;  // ~0.5 s at 30 fps; the track keeps the code identity
 struct C1Resume {
   int32_t trackId = -1;
   uint32_t seq = 0;  // frame of the last level-1 call
   Code128Resume rs;
 };
+
+namespace detail {
+// Test-only: > 0 makes every chunked level-1 call suspend after this many timeUp polls (on top of the
+// deadline), so tests can force chunking independently of machine speed / load.
+extern int g_c1TestPolls;
+}  // namespace detail
 
 }  // namespace se::pipe
 

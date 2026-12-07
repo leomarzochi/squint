@@ -21,7 +21,7 @@
 
 using namespace se;
 using namespace se::qrtest;
-namespace se::qr { extern int g_debug; extern int g_reference; extern int g_stageMask; extern int g_rowMode; }
+namespace se::qr { extern int g_eraseSteps; extern int g_debug; extern int g_reference; extern int g_stageMask; extern int g_rowMode; extern int g_fill2; }
 
 namespace {
 
@@ -49,6 +49,7 @@ OurResult runOurs(const std::vector<uint8_t>& y8, int w, int h, const uint8_t* m
   r.nCand = n;
   QrOptions opt;
   opt.effort = effort;
+  if (std::getenv("QRSLACK")) opt.minSlack = std::atoi(std::getenv("QRSLACK"));
   for (int i = 0; i < n && i < 6; ++i) {
     DecodeResult d = decodeQR(v, c[i], opt, mask, gScratch.data(), gScratch.size());
     if (d.status == Status::Ok) {
@@ -187,6 +188,8 @@ int main(int argc, char** argv) {
   gScratch.resize(std::max(localizeQRScratchBytes(1280, 720), decodeQRScratchBytes(40)));
   if (std::getenv("QRSTAGEALL")) se::qr::g_stageMask = std::atoi(std::getenv("QRSTAGEALL"));
   if (std::getenv("QRROWMODE")) se::qr::g_rowMode = std::atoi(std::getenv("QRROWMODE"));
+  if (std::getenv("QRFILL2")) se::qr::g_fill2 = std::atoi(std::getenv("QRFILL2"));
+  if (std::getenv("QRERASE")) se::qr::g_eraseSteps = std::atoi(std::getenv("QRERASE"));
 
   if (std::getenv("QRLOOP")) {  // profiling helper: one scene, localize/decode in a loop
     SceneParams p;
@@ -247,6 +250,44 @@ int main(int argc, char** argv) {
     }
     std::printf("localizeQR 640x360 min-of-5: mask %d %.3f ms, mask 0 %.3f ms (%d scenes, %d differ)\n", ma, ta / scenes,
                 tb / scenes, scenes, diff);
+    return 0;
+  }
+  if (std::getenv("QRABROW")) {  // A/B: g_rowMode=QRABROW (A) vs 0 (B), interleaved, min of 5 per scene
+    const int ma = std::atoi(std::getenv("QRABROW"));
+    double ta = 0, tb = 0;
+    int scenes = 0, diff = 0;
+    for (int v = 1; v <= 10; ++v) {
+      SceneParams p;
+      p.minVersion = p.maxVersion = v;
+      p.modPx = v <= 6 ? 4.0f : 3.0f;
+      p.maxAngle = 0.4f;
+      std::mt19937 rng(500 + v);
+      for (int i = 0; i < 30; ++i) {
+        Scene s;
+        makeScene(p, rng, &s);
+        ImageView iv{s.y8.data(), s.w, s.h, s.w};
+        Candidate a[8], b[8];
+        int na = 0, nb = 0;
+        double ba = 1e9, bb = 1e9;
+        for (int k = 0; k < 5; ++k) {
+          se::qr::g_rowMode = ma;
+          double t0 = nowMs();
+          na = localizeQR(iv, 1.0f, a, 8, gScratch.data(), gScratch.size());
+          double t1 = nowMs();
+          se::qr::g_rowMode = 0;
+          nb = localizeQR(iv, 1.0f, b, 8, gScratch.data(), gScratch.size());
+          double t2 = nowMs();
+          ba = std::min(ba, t1 - t0);
+          bb = std::min(bb, t2 - t1);
+        }
+        ta += ba;
+        tb += bb;
+        ++scenes;
+        if (na != nb || std::memcmp(a, b, sizeof(Candidate) * na) != 0) ++diff;
+      }
+    }
+    std::printf("localizeQR 640x360 min-of-5: rowMode %d %.3f ms, rowMode 0 %.3f ms (%d scenes, %d differ)\n", ma,
+                ta / scenes, tb / scenes, scenes, diff);
     return 0;
   }
   if (std::getenv("QRPROF")) {  // stage split on the QRAB scene set: masks interleaved (load-robust)

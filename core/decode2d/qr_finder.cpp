@@ -11,12 +11,16 @@
 namespace se {
 namespace qr {
 extern int g_debug;
+extern int g_fill2;
 namespace {
 
 constexpr int kMinContrast = 18;   // block range below this = flat (noise sigma ~3 stays below)
 constexpr int kMaxClusters = 96;
 constexpr float kTol = 0.5f;       // +-50 % per run (row scan)
 constexpr float kTolCross = 0.65f; // vertical / horizontal re-check
+// 2 finders + inferred third (glare over one finder): up to v21. Larger hypotheses were mostly
+// glare / texture pairs whose huge quads cost ~50 ms each in the still cascade (status/N.md).
+constexpr float kMax2FinderDim = 101.f;
 
 inline size_t alignUp(size_t v) { return (v + 63) & ~size_t(63); }
 
@@ -198,7 +202,9 @@ void scanRegion(const Dark& dark, int w, int h, int x0, int y0, int x1, int y1, 
 // `rowMask` (optional, one byte per 8-row band) skips bands that hold no structure.
 // fillIn (rowStep 2 only): after each scanned row, row y+1 is also scanned, but only around the
 // patterns that passed the ratio test on row y (+- half a pattern width). This halves the scan cost
-// while keeping (almost) every row through a finder centre.
+// while keeping (almost) every row through a finder centre. With g_fill2 the odd row is scanned
+// around the hits of both even neighbours (a finder whose only clean rows are odd still needs one
+// even-row hit within 1 row): no read-rate loss at 1.5-2 px modules (one-sided fill-in: -10 pts).
 void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int y1, int rowStep, Clusters& cl,
                    bool fillIn = false) {
   BinDark dark{bin, w};
@@ -303,6 +309,45 @@ void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int
   };
   if (!fillIn || rowStep != 2) {
     for (int y = y0; y < y1; y += rowStep) scanRow(y, x0, x1);
+    return;
+  }
+  if (g_fill2) {
+    // two-sided fill-in: odd row y-1 is scanned around the pattern hits of both even neighbours
+    // (y-2 and y), so a finder seen only on odd rows still needs one even-row hit within 1 row
+    int pA[kMaxHits], pB[kMaxHits], np = 0;  // ranges of the previous even row
+    for (int y = y0; y < y1; y += 2) {
+      nHits = 0;
+      record = true;
+      scanRow(y, x0, x1);
+      record = false;
+      if (y - 1 > y0) {
+        // merge previous + current ranges (both sorted by x), scan row y - 1 there
+        int mA[2 * kMaxHits], mB[2 * kMaxHits], nm = 0, i = 0, j = 0;
+        while (i < np || j < nHits) {
+          const bool takeP = j >= nHits || (i < np && pA[i] <= hitA[j]);
+          mA[nm] = takeP ? pA[i] : hitA[j];
+          mB[nm] = takeP ? pB[i++] : hitB[j++];
+          ++nm;
+        }
+        for (int k = 0; k < nm;) {
+          int a = std::max(x0, mA[k]), b = std::min(x1, mB[k]);
+          int l = k + 1;
+          while (l < nm && mA[l] <= b) b = std::min(x1, std::max(b, mB[l++]));
+          if (b - a >= 9) scanRow(y - 1, a, b);
+          k = l;
+        }
+      }
+      np = nHits;
+      std::memcpy(pA, hitA, sizeof(int) * size_t(nHits));
+      std::memcpy(pB, hitB, sizeof(int) * size_t(nHits));
+    }
+    // last odd row after the final even row
+    const int yl = y0 + ((y1 - y0 - 1) & ~1) + 1;
+    if (yl < y1)
+      for (int k = 0; k < np; ++k) {
+        const int a = std::max(x0, pA[k]), b = std::min(x1, pB[k]);
+        if (b - a >= 9) scanRow(yl, a, b);
+      }
     return;
   }
   for (int y = y0; y < y1; y += 2) {
@@ -854,7 +899,10 @@ bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, f
 
 // Debug / bench knobs (0 in production):
 int g_reference = 0;  // 1: wave-1 scalar binarizer + per-pixel scan (parity tests / A-B benches)
-int g_rowMode = 0;    // bit 0: level-0 rows step 2 + fill-in, bit 1: same at level 1 (loses small codes)
+// bit 0: level-0 rows step 2 + fill-in, bit 1: same at level 1. Default 1 with g_fill2 (agent N):
+// level-0 scan ~-45%, finder -16% (0.56 -> 0.47 ms, 640x360), qr_bench read rates within 1 image / 60.
+int g_rowMode = 1;
+int g_fill2 = 1;      // fill-in from both even neighbours (0: only from the row above, loses small codes)
 int g_stageMask = 0;  // profiling: 1 = skip row scan, 2 = skip pyramid level 1, 4 = skip grouping, 8 = no early exit
 
 static int findFindersImpl(const ImageView& img, uint8_t* base, const Layout& L, FinderHit* out, int maxOut,
@@ -1144,7 +1192,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
       Candidate best;
       // hypotheses: AB is a side (A=TL,B=TR / B=TL,A=TR / A=TL,B=BL / B=TL,A=BL) -> third on either side
       const float dimSide = d / m + 7;
-      if (dimSide >= 21 && dimSide <= 190) {
+      if (dimSide >= 21 && dimSide <= qr::kMax2FinderDim) {
         for (int sideSign = -1; sideSign <= 1; sideSign += 2) {
           const PointF third{A.x + sideSign * perp.x, A.y + sideSign * perp.y};
           const PointF third2{B.x + sideSign * perp.x, B.y + sideSign * perp.y};
@@ -1186,7 +1234,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
       bestScore = 0;
       // AB is the diagonal (TR, BL): TL on either side of the midpoint
       const float dimDiag = d / (mDiag * 1.41421356f) + 7;
-      if (dimDiag >= 21 && dimDiag <= 190) {
+      if (dimDiag >= 21 && dimDiag <= qr::kMax2FinderDim) {
         const PointF mid{(A.x + B.x) * 0.5f, (A.y + B.y) * 0.5f};
         for (int sideSign = -1; sideSign <= 1; sideSign += 2) {
           const PointF tl{mid.x + sideSign * perp.x * 0.5f, mid.y + sideSign * perp.y * 0.5f};
@@ -1221,7 +1269,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
 }
 
 int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxOut, uint8_t* scratch,
-               size_t scratchBytes) {
+               size_t scratchBytes, int rowMode) {
   if (!img.data || img.w < 21 || img.h < 21 || maxOut <= 0 || !scratch) return 0;
   const Layout L = layoutFor(img.w, img.h);
   uint8_t* base = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(scratch) + 63) & ~uintptr_t(63));
@@ -1230,7 +1278,7 @@ int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxO
   constexpr int kMaxHits = 24;
   FinderHit hits[kMaxHits];
   // every row: row step 2 halves the scan cost but loses ~8 pts at 1.5-2 px modules
-  const int rm = qr::g_rowMode;
+  const int rm = rowMode >= 0 ? rowMode : qr::g_rowMode;
   int nh = qr::findFindersImpl(img, base, L, hits, 16, (rm & 1) ? 2 : 1, (rm & 1) != 0);
   // multi-scale: level 1 = 2x2 box downsample, for large modules whose centre run swallows the
   // 15x15 threshold window. Hits are merged (scaled back to level-0 coordinates).
@@ -1278,7 +1326,7 @@ int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxO
 }
 
 int localizeQRInRois(const ImageView& img, float scaleToFull, const Candidate* rois, int nRois, Candidate* out,
-                     int maxOut, uint8_t* scratch, size_t scratchBytes, float padFrac, Arena* upsampleArena) {
+                     int maxOut, uint8_t* scratch, size_t scratchBytes, float padFrac, Arena* upsampleArena, int rowMode) {
   if (!img.data || !rois || nRois <= 0 || maxOut <= 0 || !scratch || scaleToFull <= 0) return 0;
   int n = 0;
   for (int r = 0; r < nRois && n < maxOut; ++r) {
@@ -1299,9 +1347,9 @@ int localizeQRInRois(const ImageView& img, float scaleToFull, const Candidate* r
       ArenaScope scope(*upsampleArena);
       const ImageView up = upsampleArena->allocImage(2 * sub.w, 2 * sub.h);
       if (!up.data || upsample2xBicubic(sub, up, *upsampleArena) != Status::Ok) continue;
-      k = localizeQR(up, 0.5f * scaleToFull, tmp, std::min(8, maxOut), scratch, scratchBytes);
+      k = localizeQR(up, 0.5f * scaleToFull, tmp, std::min(8, maxOut), scratch, scratchBytes, rowMode);
     } else {
-      k = localizeQR(sub, scaleToFull, tmp, std::min(8, maxOut), scratch, scratchBytes);
+      k = localizeQR(sub, scaleToFull, tmp, std::min(8, maxOut), scratch, scratchBytes, rowMode);
     }
     for (int i = 0; i < k && n < maxOut; ++i) {
       Candidate c = tmp[i];

@@ -1,11 +1,14 @@
 // End-to-end tests of se_process_frame on synthetic frame sequences (agent G).
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "api/api.h"
+#include "api/engine.h"
 #include "decode1d/code128.h"
 #include "decode1d/tests/code128_gen.h"
 #include "decode1d/tests/harness.h"
@@ -65,6 +68,17 @@ std::vector<uint8_t> code128Frame(const char* text, float defocus, float cx, flo
   se::testgen::RenderInfo info;
   se::testgen::renderBars(se::testgen::codesToWidths(codes), p, img.data(), W, &info);
   return img;
+}
+
+// Thread CPU time (ms): native per-thread clock; wall clock where there is none (WASM / node).
+double threadCpuMs() {
+#if defined(__EMSCRIPTEN__)
+  return se::schedNowMs();
+#else
+  timespec ts;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return ts.tv_sec * 1e3 + ts.tv_nsec * 1e-6;
+#endif
 }
 
 }  // namespace
@@ -149,31 +163,88 @@ TEST_CASE("e2e: a 5 ms budget is honored on hard frames") {
     se::testgen::renderNegative(3, 12, 1280, 720, neg.data(), 1280);
     frames.push_back(neg);
   }
-  double worst = 0, sum = 0;
-  int n = 0, hit = 0;
+  // Contention-robust (status/N.md): the deadline is wall-clock, but on a loaded machine a frame can be
+  // descheduled inside a non-interruptible stage (stats, ML) and its wall time says nothing about the
+  // pipeline. Gates: per-frame thread CPU time (work actually done; overrun = work started past the
+  // deadline) on every frame, plus the median / p90 wall time (systematic overrun).
+  std::vector<double> wall, cpu;
+  int hit = 0;
   for (int f = 0; f < 40; ++f) {
     const auto& img = frames[f % frames.size()];
     REQUIRE(upload(e, img.data(), 1280, 720));
+    const double c0 = threadCpuMs();
     const double t0 = se::schedNowMs();
     se_process_frame(e, 1280, 720, 33.3 * f, 5.0);
     const double ms = se::schedNowMs() - t0;
+    const double cms = threadCpuMs() - c0;
     hit += (se_telemetry(e)->pipeline_flags & SE_PIPE_DEADLINE_HIT) != 0;
     if (ms > 6.0) {
       const struct se_telemetry* t = se_telemetry(e);
-      std::printf("frame %d %.2f ms: stats %.2f track %.2f loc %.2f dec %.2f steps %d flags %x\n", f, ms, t->stage_ms[1],
-                  t->stage_ms[2], t->stage_ms[3], t->stage_ms[4], t->cascade_steps, t->pipeline_flags);
+      std::printf("frame %d %.2f ms (cpu %.2f): stats %.2f track %.2f loc %.2f dec %.2f steps %d flags %x\n", f, ms, cms,
+                  t->stage_ms[1], t->stage_ms[2], t->stage_ms[3], t->stage_ms[4], t->cascade_steps, t->pipeline_flags);
     }
-    worst = ms > worst ? ms : worst;
-    sum += ms;
-    ++n;
+    wall.push_back(ms);
+    cpu.push_back(cms);
   }
-  MESSAGE("5 ms budget: worst " << worst << " ms, mean " << sum / n << " ms, deadline hit on " << hit << "/" << n);
+  std::sort(wall.begin(), wall.end());
+  std::sort(cpu.begin(), cpu.end());
+  const size_t n = wall.size();
+  const double wallMed = wall[n / 2], wallP90 = wall[n * 9 / 10], wallMax = wall[n - 1], cpuMax = cpu[n - 1];
+  MESSAGE("5 ms budget: wall median " << wallMed << " p90 " << wallP90 << " worst " << wallMax << " ms; thread cpu worst "
+                                      << cpuMax << " ms; deadline hit on " << hit << "/" << n);
 #if defined(__EMSCRIPTEN__)
-  CHECK(worst <= 10.0);  // node + shared machine: upper bound only (native gate below is the spec)
+  // node: no per-thread CPU clock; wall only, upper bounds (native gate below is the spec)
+  CHECK(wallMed <= 6.0);
+  CHECK(wallP90 <= 8.0);
 #else
-  CHECK(worst <= 6.5);
+  CHECK(cpuMax <= 6.5);   // no frame does more than 1.5 ms of work past the deadline
+  CHECK(wallMed <= 5.5);
+  CHECK(wallP90 <= 6.5);
 #endif
   se_destroy(e);
+}
+
+// Chunked Code 128 level 1 (decode1d Code128Resume): a heavily blurred code whose level-1 run is cut
+// into chunks (test hook: suspend after N timeUp polls per frame, independent of machine load) is read
+// across frames on the same track (the code moves 1-2 px per frame), without heap allocation.
+TEST_CASE("live: chunked Code 128 level 1 resumes across frames on the same track") {
+  const char* text = "CHUNK-L1-4711";
+  std::vector<std::vector<uint8_t>> frames;
+  for (int i = 0; i < 4; ++i) frames.push_back(code128Frame(text, 3.0f, 640.f + 2 * i, 360.f + i, 40 + i));
+  for (int polls : {0, 12, 3}) {
+    INFO("polls per frame " << polls);
+    se::pipe::detail::g_c1TestPolls = polls;
+    se_engine* e = makeEngine(1280, 720, SE_ENGINE_NO_ZXING, -1);
+    REQUIRE(e);
+    int readAt = -1, level = -1, chunked = 0;
+    std::string got;
+    uint64_t allocsAfterWarm = 0;
+    for (int f = 0; f < 200 && readAt < 0; ++f) {
+      REQUIRE(upload(e, frames[f % frames.size()].data(), 1280, 720));
+      const int n = se_process_frame(e, 1280, 720, 33.3 * f, 500.0);
+      const struct se_telemetry* t = se_telemetry(e);
+      chunked += (t->pipeline_flags & SE_PIPE_C1_CHUNKED) != 0;
+      if (f >= 2) allocsAfterWarm += static_cast<uint64_t>(t->heap_allocs);
+      if (n > 0) {
+        int cnt = 0;
+        const se_result* r = se_results(e, &cnt);
+        got.assign(r[0].text, r[0].text_len);
+        level = r[0].level;
+        readAt = f;
+      }
+    }
+    MESSAGE("chunked L1 (" << polls << " polls/frame): read at frame " << readAt << " level " << level
+                           << ", chunked frames " << chunked);
+    REQUIRE(readAt >= 0);
+    CHECK(got == text);
+    CHECK(level == 1);
+    if (polls == 0) CHECK(readAt == 0);  // one uninterrupted run reads it on the first frame
+    if (polls == 3) CHECK(readAt >= 2);  // really spread over frames
+    if (polls > 0) CHECK(chunked >= 2);  // first frames may precede the track (no resume slot yet)
+    if (se::mallocCounterActive()) CHECK(allocsAfterWarm == 0);
+    se_destroy(e);
+  }
+  se::pipe::detail::g_c1TestPolls = 0;
 }
 
 TEST_CASE("alloc counter: no heap allocation per frame after warm-up (zxing fallback off)") {

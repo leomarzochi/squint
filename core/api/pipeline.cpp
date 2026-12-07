@@ -22,6 +22,9 @@
 #include "preprocess/preprocess.h"
 
 namespace se::pipe {
+namespace detail {
+int g_c1TestPolls = 0;
+}
 
 const int8_t kStepLevel[kStepCount] = {
     /* C0 */ 0, /* C1 */ 1, /* C2 */ 1, /* C3 */ 2, /* C4 */ 3, /* C5 */ 4, /* C6 */ 5, /* C7 */ 6,
@@ -65,7 +68,8 @@ Profile g_prof;
 constexpr float kBlurSharp = 0.25f;   // normalized sharpness below which the frame counts as blurry
 constexpr int kMaxMlRois = 3;
 constexpr int kZxingLiveMinLines = 3;
-constexpr float kC1MinMs = 1.0f;  // chunked Code 128 level 1: min time left to start (edge line + a chunk)  // live zxing 1D: 3 agreeing lines (zxing misreads bad-checksum fakes, soak)
+constexpr float kC1MinMs = 1.0f;
+constexpr int kQrStillMinSlack = 2;  // chunked Code 128 level 1: min time left to start (edge line + a chunk)  // live zxing 1D: 3 agreeing lines (zxing misreads bad-checksum fakes, soak)
 constexpr int kZxingFullEvery = 4;    // live: full-frame zxing at most every 4th frame
 constexpr float kRoiUpMaxSide = 160.f;  // fallback: ML 2D boxes up to this side (full-res px) get the 2x ROI finder
 constexpr float kRoiUpPad = 0.15f;
@@ -168,6 +172,15 @@ DecodeResult runC128(Ctx& x, const ImageView& img, const Candidate& c, int level
     o.timeUp = &Scheduler::timeUp;
     o.timeUpCtx = &x.e->sched;
   }
+  struct TestGate {
+    const Scheduler* s;
+    int polls, limit;
+    static bool hook(void* p) {
+      TestGate* g = static_cast<TestGate*>(p);
+      return (g->s->hasDeadline() && g->s->expired()) || ++g->polls > g->limit;
+    }
+  } tg{&x.e->sched, 0, detail::g_c1TestPolls};
+  if (resume && detail::g_c1TestPolls > 0) o.timeUp = &TestGate::hook, o.timeUpCtx = &tg;
   Code128Info local;
   Code128Info* inf = info ? info : &local;
   DecodeResult r = decodeCode128(img, c, o, mask, x.c128Scratch, x.c128Bytes, inf);
@@ -180,6 +193,9 @@ DecodeResult runQr(Ctx& x, const ImageView& img, const Candidate& c, int effort,
   QrOptions o;
   o.effort = effort;
   o.autoGlare = autoGlare;
+  // still images: erasure retries may use one more parity symbol (2e + E <= ec - 2). glare-large /
+  // qr_bench glare-on-data +3/60, 0 false on 2000 qr_bench negatives (status/N.md). Live keeps 3.
+  if (x.still) o.minSlack = kQrStillMinSlack;
   if (x.e->sched.hasDeadline()) {
     o.timeUp = &Scheduler::timeUp;
     o.timeUpCtx = &x.e->sched;
@@ -530,6 +546,12 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       *r = runC128(x, x.frame, it.c, 1, glareFor(x), true, &info, &gs1, false, slot ? &slot->rs : nullptr);
       if (slot) slot->seq = x.seq;
       if (info.suspended || info.resumedFrom > 0) x.flags |= SE_PIPE_C1_CHUNKED;
+      if (g_prof.verbose)
+        std::fprintf(stderr, "seq %u L1 track %d status %d resumed %d suspended %d tmplLines %d c %.1f,%.1f a %.3f ml %d\n",
+                     x.seq, it.track, static_cast<int>(r->status), info.resumedFrom, info.suspended, info.templateLines,
+                     0.25f * (it.c.quad.p[0].x + it.c.quad.p[1].x + it.c.quad.p[2].x + it.c.quad.p[3].x),
+                     0.25f * (it.c.quad.p[0].y + it.c.quad.p[1].y + it.c.quad.p[2].y + it.c.quad.p[3].y), it.c.angleRad,
+                     it.fromMl);
       return finish1D(r->status == Status::Ok);
     }
     case kC6Deblur:
@@ -1266,7 +1288,14 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
     // item takes that item over with its fresh geometry and the full cascade.
     int idx[kMaxCands];
     for (int i = 0; i < sorted.n; ++i) idx[i] = i;
-    std::stable_sort(idx, idx + sorted.n, [&](int a, int b) { return rank[a] > rank[b]; });
+    // stable insertion sort by rank desc (n <= kMaxCands). Not std::stable_sort: libstdc++ always takes
+    // a temporary buffer from operator new (Linux CI: 1 heap alloc per frame), libc++ only above 128.
+    for (int a = 1; a < sorted.n; ++a) {
+      const int v = idx[a];
+      int b = a - 1;
+      while (b >= 0 && rank[idx[b]] < rank[v]) idx[b + 1] = idx[b], --b;
+      idx[b + 1] = v;
+    }
     for (int oi = 0; oi < sorted.n && taken < x.nCand; ++oi) {
       const int i = idx[oi];
       const int ti = trackOf[i];

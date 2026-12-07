@@ -17,7 +17,7 @@
 
 using namespace se;
 using namespace se::qrtest;
-namespace se::qr { extern int g_debug; }
+namespace se::qr { extern int g_debug; extern int g_rowMode; extern int g_fill2; extern int g_noTimingMaxVersion; }
 int dbgOn() { return std::getenv("QRDBG") != nullptr; }
 
 namespace {
@@ -181,6 +181,71 @@ TEST_CASE("qr: golden fixed images in core/tests/data/decode2d decode to the exp
   }
   std::fclose(f);
   CHECK(total >= 15);
+  CHECK(ok == total);
+}
+
+// Default finder scan (agent N): rows step 2 + two-sided fill-in. Must find what the every-row scan
+// finds: the golden images, and small modules (1.5-2.5 px, where one-sided fill-in lost ~10 pts).
+TEST_CASE("qr finder: 2-row scan with two-sided fill-in reads what the every-row scan reads") {
+  REQUIRE(se::qr::g_rowMode == 1);
+  REQUIRE(se::qr::g_fill2 == 1);
+  int okAll = 0, okStep = 0, total = 0;
+  for (int i = 0; i < 30; ++i) {
+    QrSymbol sym;
+    const int ver = 1 + i % 4;
+    std::string text = "N-FILL2-" + std::to_string(i);
+    while (!encodeQR(text, 1, ver, -1, &sym)) text.pop_back();
+    const float mod = 1.5f + 0.5f * static_cast<float>(i % 3);
+    Frame f = renderScene(sym, mod, 0.2f * i, 0, 0, 700 + i);
+    std::string got;
+    se::qr::g_rowMode = 0;
+    const bool a = localizeAndDecode(f, QrOptions{}, &got) && got == text;
+    se::qr::g_rowMode = 1;
+    const bool b = localizeAndDecode(f, QrOptions{}, &got) && got == text;
+    okAll += a;
+    okStep += b;
+    ++total;
+  }
+  MESSAGE("small modules: every-row " << okAll << "/" << total << ", 2-row + fill-in " << okStep << "/" << total);
+  CHECK(okStep >= okAll - 1);
+  se::qr::g_fill2 = 0;  // one-sided fill-in (old rowMode 1) for reference
+  int okOne = 0;
+  for (int i = 0; i < 30; ++i) {
+    QrSymbol sym;
+    const int ver = 1 + i % 4;
+    std::string text = "N-FILL2-" + std::to_string(i);
+    while (!encodeQR(text, 1, ver, -1, &sym)) text.pop_back();
+    Frame f = renderScene(sym, 1.5f + 0.5f * static_cast<float>(i % 3), 0.2f * i, 0, 0, 700 + i);
+    std::string got;
+    okOne += localizeAndDecode(f, QrOptions{}, &got) && got == text;
+  }
+  se::qr::g_fill2 = 1;
+  MESSAGE("small modules: one-sided fill-in " << okOne << "/" << total);
+}
+
+// Guard (agent N): a candidate estimated at v >= 20 with neither timing pattern found is skipped
+// (bogus glare / texture triples cost ~50 ms in still mode). Real large codes keep their timing.
+TEST_CASE("qr: large versions (v20-v25) still decode with the no-timing guard") {
+  int ok = 0, total = 0;
+  for (int v : {20, 22, 25}) {
+    QrSymbol sym;
+    std::string text = "https://example.com/large-version-guard/" + std::to_string(v) + "/";
+    while (text.size() < 300) text += "0123456789";
+    while (!encodeQR(text, 0, v, -1, &sym)) text.pop_back();
+    Frame f = renderScene(sym, 320.0f / (sym.dim + 8), 0.02f * (v - 21), 0, 0, 900 + v);
+    std::string got;
+    ++total;
+    QrOptions o;
+    o.effort = 1;
+    int nc = 0;
+    if (localizeAndDecode(f, o, &got, &nc) && got == text) ++ok;
+    else {
+      se::qr::g_noTimingMaxVersion = 99;
+      const bool noGuard = localizeAndDecode(f, o, &got) && got == text;
+      se::qr::g_noTimingMaxVersion = 20;
+      MESSAGE("v" << v << " not read, candidates " << nc << ", without guard: " << noGuard);
+    }
+  }
   CHECK(ok == total);
 }
 

@@ -27,6 +27,7 @@ constexpr int kC128MaxBeam = 32;
 constexpr int kC128ResumeRecords = 8;        // model-based reads kept across level-1 chunks
 constexpr int kC128ResumeRecordBytes = 528;  // opaque per-record storage (checked in code128.cpp)
 constexpr int kC128TmplStateBytes = 2304;    // opaque model-based run state (checked in code128.cpp)
+constexpr int kC128ResumeEdges = 512;        // edges of the line in progress (cross-frame alignment)
 
 // Level-1 progress kept between calls (caller-owned, one per track; default state = fresh). The
 // level-1 model-based stage is split into chunks (~0.1-0.5 ms native: a slice of the extent search,
@@ -34,18 +35,22 @@ constexpr int kC128TmplStateBytes = 2304;    // opaque model-based run state (ch
 // decodeCode128 returns OutOfBudget (Code128Info::suspended) and saves here the scanline, direction
 // and run state in progress plus the model-based reads so far. The next level-1 call on the same
 // candidate re-runs the cheap edge line (~0.2 ms), restores that state and continues: on the same
-// frame the result is identical to one uninterrupted call. On a later frame (new candidate geometry)
-// saved reads and the run state are shifted to the new candidate centre; an extent search in
-// progress restarts; everything is dropped if the direction changed (> ~8 deg). Reset after every
-// other outcome. No heap; ~6.5 KB.
+// frame the result is identical to one uninterrupted call. On a later frame (other pixels / candidate
+// geometry) a run in progress is re-aligned to the code by matching the saved edges of its scanline
+// to the new ones (an extent search continues at its cluster-run index) or restarts if they do not
+// match; finished reads are kept as they are (only their quad geometry is approximate). Everything is
+// dropped if the direction changed (> ~8 deg). Reset after every other outcome. No heap; ~9 KB.
 struct Code128Resume {
   bool active = false;   // progress saved
   bool partial = false;  // a model-based run (line, dir) is in progress
   int32_t line = 0, dir = 0;  // next model-based scanline / direction
   int32_t nRec = 0;
-  float cx = 0, cy = 0, angleRad = 0;  // candidate geometry when saved (full-res px)
-  float u0 = 0, step = 0;
+  float angleRad = 0;    // candidate direction when saved
+  float u0 = 0, step = 0;  // sampling origin (relative to the candidate centre) and step, px
   int32_t n = 0;
+  int32_t nEdges = 0;  // forward edges (coarse scale) of the scanline in progress
+  float edgeE[kC128ResumeEdges];
+  int8_t edgeP[kC128ResumeEdges];
   alignas(8) unsigned char tmpl[kC128TmplStateBytes];
   alignas(8) unsigned char recs[kC128ResumeRecords][kC128ResumeRecordBytes];
   void reset() { active = partial = false, nRec = 0; }
@@ -94,6 +99,7 @@ struct Code128Info {
   int templateLines = 0;    // model-based scanlines run in this call (level >= 1)
   int resumedFrom = 0;      // level >= 1: 1 + 2 * model-based line + dir this call resumed at (0 = fresh)
   bool suspended = false;   // OutOfBudget with progress saved in Code128Options::resume
+  int realigned = 0;        // resumed run: 1 shifted onto this frame's edges, -1 edges did not match (restarted)
   int acceptPath = -1;      // 0 strict line, 1 edge estimators / lines agree, 2 stitched votes, 3 model-based
   int nCodes = 0;           // start + data + checksum (stop excluded)
   uint8_t codes[kC128MaxSymbols + 2] = {};

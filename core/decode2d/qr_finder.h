@@ -20,8 +20,10 @@ size_t localizeQRScratchBytes(int w, int h);
 
 // Returns the number of candidates written to out (<= maxOut), highest score first.
 // Returns 0 if the scratch buffer is too small (see localizeQRScratchBytes).
+// rowMode: -1 = default (qr::g_rowMode: every 2nd row + two-sided fill-in, ~-16% time), 0 = every
+// row (still images: full effort, no candidate-set change on failing images).
 int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxOut, uint8_t* scratch,
-               size_t scratchBytes);
+               size_t scratchBytes, int rowMode = -1);
 
 // ROI-restricted finder (ML-guided path): runs localizeQR on the axis-aligned bounding box of each
 // ROI quad (rois[] in FULL-res coords, i.e. img coords * scaleToFull), padded by padFrac of its
@@ -31,7 +33,7 @@ int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxO
 // (small modules, < ~2 px), the arena holds the upsampled crop (~5 * roiW * roiH bytes).
 int localizeQRInRois(const ImageView& img, float scaleToFull, const Candidate* rois, int nRois, Candidate* out,
                      int maxOut, uint8_t* scratch, size_t scratchBytes, float padFrac = 0.15f,
-                     Arena* upsampleArena = nullptr);
+                     Arena* upsampleArena = nullptr, int rowMode = -1);
 
 namespace qr {
 

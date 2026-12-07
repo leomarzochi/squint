@@ -22,6 +22,8 @@
 namespace se {
 namespace qr {
 int g_debug = 0;  // diagnostics for tests/qr_bench (printf traces), 0 in production
+int g_eraseSteps = 3;  // erasure-count steps between the forced erasures and the max (experiments)
+int g_noTimingMaxVersion = 20;  // estimated version from which a candidate needs a timing pattern
 DecodeStats g_stats;
 namespace {
 // SE_QR_STATS=1: print the decodeQR counters at exit (native profiling).
@@ -237,9 +239,10 @@ Status decodeCodewords(int version, int ecLevel, bool mirrored, const uint8_t* r
     }
     const int eMax = ec - opt.minSlack;
     if (!ok && eMax > 0) {
-      int tries[4], nt = 0;
-      for (int f = 0; f <= 3; ++f) {
-        int E = f == 0 ? nForced : nForced + (eMax - nForced) * f / 3;
+      int tries[16], nt = 0;
+      const int steps = std::clamp(g_eraseSteps, 1, 15);
+      for (int f = 0; f <= steps; ++f) {
+        int E = f == 0 ? nForced : nForced + (eMax - nForced) * f / steps;
         if (f == 0 && nForced == 0) continue;
         E = std::min(E, eMax);
         if (E < nForced) continue;  // too many forced erasures
@@ -393,6 +396,10 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         if (!dup) versions[nv++] = vt;
       }
       if (qr::g_debug) std::printf("  timing dims %d %d (est %.1f)\n", d1, d2, dimEst);
+      // implausible triple: a large symbol (v >= 20, dim >= 97) with neither timing pattern found.
+      // Such candidates come from glare / texture (2-finder hypotheses) and cost ~50 ms each in still
+      // mode (big grids, alignment search). status/N.md.
+      if (d1 == 0 && d2 == 0 && vEst >= qr::g_noTimingMaxVersion) continue;  // next orientation hypothesis
     }
     {
       bool dup = false;

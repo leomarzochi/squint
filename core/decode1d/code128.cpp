@@ -1088,6 +1088,42 @@ SE_NOINLINE bool templateDecode(const float* y, const uint8_t* m, int n, const f
   return true;
 }
 
+// Cross-frame re-alignment of a model-based run: the shift D (samples, forward traversal) with
+// new = old + D, voted over same-polarity edge pairs within +-maxShift (hist: 2 * maxShift + 1 ints).
+// False when the best shift is not supported by at least half of the edges (another scene / scale).
+bool alignEdges(const float* Eo, const int8_t* Po, int no, const float* En, const int8_t* Pn, int nn, int maxShift,
+                int32_t* hist, float* D) {
+  if (no < 8 || nn < 8) return false;
+  const int S = maxShift, nb = 2 * S + 1;
+  for (int b = 0; b < nb; ++b) hist[b] = 0;
+  int j0 = 0;
+  for (int i = 0; i < no; ++i) {
+    while (j0 < nn && En[j0] < Eo[i] - float(S)) ++j0;
+    for (int j = j0; j < nn && En[j] <= Eo[i] + float(S); ++j)
+      if (Pn[j] == Po[i]) ++hist[int(std::lround(En[j] - Eo[i])) + S];
+  }
+  int bestB = -1, bestV = 0;
+  for (int b = 1; b + 1 < nb; ++b) {
+    const int v = hist[b - 1] + hist[b] + hist[b + 1];
+    if (v > bestV) bestV = v, bestB = b;
+  }
+  if (bestB < 0 || 2 * bestV < std::min(no, nn)) return false;
+  // refine: mean offset of the pairs in the peak (nearest new edge per old edge)
+  const float c = float(bestB - S);
+  double sum = 0;
+  int cnt = 0;
+  j0 = 0;
+  for (int i = 0; i < no; ++i) {
+    float bd = 2.f;
+    while (j0 < nn && En[j0] < Eo[i] + c - 1.5f) ++j0;
+    for (int j = j0; j < nn && En[j] <= Eo[i] + c + 1.5f; ++j)
+      if (Pn[j] == Po[i] && std::fabs(En[j] - Eo[i] - c) < std::fabs(bd)) bd = En[j] - Eo[i] - c;
+    if (bd < 2.f) sum += bd, ++cnt;
+  }
+  *D = c + (cnt ? float(sum / cnt) : 0.f);
+  return true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Scratch layout
 // ---------------------------------------------------------------------------------------------
@@ -1709,53 +1745,55 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     const int tmplRec0 = nRec;
     int tlStart = 0, dirStart = 0;
     TmplState* tsResume = nullptr;
+    bool realign = false;
+    int nOld = 0, nOldN = 0;
+    float oldE[kC128ResumeEdges];
+    int8_t oldP[kC128ResumeEdges];
     // run state: in the resume buffer when there is one (a suspension leaves it there), else local
     TmplState tsLocal;
     TmplState& ts = rs ? *reinterpret_cast<TmplState*>(rs->tmpl) : tsLocal;
     if (rs && rs->pending()) {
       const float da = std::remainder(cand.angleRad - rs->angleRad, 6.2831853f);
       if (std::fabs(da) < 0.15f && rs->line < TL && nRec + rs->nRec <= kMaxRecords) {
-        // same direction: shift the saved reads (and a run in progress) to this candidate's centre
-        const float shift = (rs->cx - cx) * dx + (rs->cy - cy) * dy;
-        for (int i = 0; i < rs->nRec; ++i) {
-          Record& R = recs[nRec++];
-          std::memcpy(&R, rs->recs[i], sizeof(Record));
-          R.wAnchor += float(R.orient) * shift;
-          if (R.full) R.wEnd += float(R.orient) * shift;
-        }
+        // Same direction. The candidate follows the code (tracker), so saved positions are kept
+        // relative to the candidate centre: reads unchanged, a run in progress re-based to this
+        // call's sampling origin u0.
+        for (int i = 0; i < rs->nRec; ++i) std::memcpy(&recs[nRec++], rs->recs[i], sizeof(Record));
         tlStart = rs->line;
         dirStart = rs->dir;
-        if (rs->partial) {
-          const bool same = rs->cx == cx && rs->cy == cy && rs->angleRad == cand.angleRad && rs->u0 == u0 &&
-                            rs->step == step && rs->n == n;
-          if (same) {
-            tsResume = &ts;
-          } else if (rs->step == step && ts.phase > 0) {
-            const float D = (rs->u0 + shift - u0) / step;  // samples, forward traversal
-            ts.shift(dirStart == 0 ? D : float(n - rs->n) - D);
-            tsResume = &ts;
-          }  // else: the run restarts (extent search on another frame / scale)
-        }
+        if (rs->partial && rs->step == step) {
+          tsResume = &ts;
+          // maybe another frame (pixels / candidate): re-aligned on this line's edges below (on the
+          // same frame and candidate the edges are identical and the shift is exactly 0)
+          realign = true;
+          nOld = std::min<int>(rs->nEdges, kC128ResumeEdges);
+          nOldN = rs->n;
+          std::memcpy(oldE, rs->edgeE, sizeof(float) * size_t(nOld));
+          std::memcpy(oldP, rs->edgeP, size_t(nOld));
+        }  // else (sampling step changed): the run restarts
         if (info) info->resumedFrom = 1 + tlStart * 2 + dirStart;
       }
     }
     if (rs) rs->reset();
     const Poll poll{opt.timeUp, opt.timeUpCtx};
-    auto suspend = [&](int li, int dir, bool partial) {
+    auto suspend = [&](int li, int dir, bool partial, int ne) {
       timedOut = true;
       if (!rs || nRec - tmplRec0 > kC128ResumeRecords || (li == 0 && dir == 0 && !partial)) return;
       rs->active = true;
       rs->partial = partial;
+      rs->nEdges = partial ? std::min(ne, kC128ResumeEdges) : 0;
+      std::memcpy(rs->edgeE, EF, sizeof(float) * size_t(rs->nEdges));
+      std::memcpy(rs->edgeP, PF, size_t(rs->nEdges));
       rs->line = li, rs->dir = dir;
       rs->nRec = nRec - tmplRec0;
-      rs->cx = cx, rs->cy = cy, rs->angleRad = cand.angleRad, rs->u0 = u0, rs->step = step, rs->n = n;
+      rs->angleRad = cand.angleRad, rs->u0 = u0, rs->step = step, rs->n = n;
       for (int i = 0; i < rs->nRec; ++i) std::memcpy(rs->recs[i], &recs[tmplRec0 + i], sizeof(Record));
       suspended = true;
     };
     for (int li = tlStart; li < TL && !timedOut; ++li) {
       const bool resumingLine = li == tlStart && (dirStart > 0 || tsResume);
       if (!resumingLine && poll()) {
-        suspend(li, 0, false);
+        suspend(li, 0, false, 0);
         break;
       }
       if (info) ++info->templateLines;
@@ -1783,6 +1821,17 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       const float mA = moduleMeasured > 0 ? std::min(moduleMeasured, modEst) : modEst;
       const float mB = moduleMeasured > 0 ? std::max(moduleMeasured, modEst) : modEst;
       const float uLo = 0.4f * mA / step, uHi = 1.5f * mB / step;  // estimates run high under blur
+      if (li == tlStart && realign) {
+        // run in progress from another frame: shift it onto this frame's edges, or restart it
+        float D = 0;
+        const int maxShift = std::clamp(n / 8, 16, kC128MaxLineSamples / 2 - 1);
+        if (alignEdges(oldE, oldP, nOld, EF, PF, std::min(ne, kC128ResumeEdges), maxShift,
+                       reinterpret_cast<int32_t*>(tmp), &D))
+          ts.shift(dirStart == 0 ? D : float(n - nOldN) - D);
+        else
+          tsResume = nullptr;
+        if (info) info->realigned = tsResume == nullptr ? -1 : (D != 0.f ? 1 : 0);
+      }
       bool lineOk = false;
       for (int dir = li == tlStart ? dirStart : 0; dir < (opt.tryBothDirections ? 2 : 1) && !lineOk; ++dir) {
         TemplateResult tr;
@@ -1790,7 +1839,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
         if (!(tsResume && li == tlStart && dir == dirStart)) ts = TmplState{};
         if (!templateDecode(dir == 0 ? prof : smooth, dir == 0 ? mask : tmask, n, dir == 0 ? EF : ER, ne, uLo, uHi,
                             sigP, opt.level, &ts, poll, &tr)) {
-          suspend(li, dir, true);
+          suspend(li, dir, true, ne);
           break;
         }
         if (detail::g_code128Debug)
