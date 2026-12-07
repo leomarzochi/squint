@@ -174,6 +174,11 @@ describe('SeWasmBackend ABI 2 (wave-2 engine, core/api/api.h SE_ABI_VERSION 2)',
     expect(d).toMatchObject({ fallbackLoc: true, budgetCapped: true, deadlineHit: true, mlRan: false, still: false });
     expect(Object.values(decodePipelineFlags(0)).some(Boolean)).toBe(false);
   });
+  it('decodes SE_PIPE c1Chunked 0x100', () => {
+    expect(SE_PIPE.c1Chunked).toBe(0x100);
+    expect(decodePipelineFlags(0x100)).toMatchObject({ c1Chunked: true, budgetCapped: false, deadlineHit: false });
+    expect(decodePipelineFlags(0x80).c1Chunked).toBe(false);
+  });
   it('maps the normalized candidate center to frame px and exposes the new telemetry', () => {
     const { M } = fakeV2();
     const t = new SeWasmBackend(M, 'simd-st', cfg()).process(640, 360, 0, 30).telemetry!;

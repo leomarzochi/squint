@@ -138,7 +138,7 @@ void       se_destroy(se_engine*);
   - `candidates` @96.
   - `candidate_x` / `candidate_y` @100/104: the best undecoded candidate, normalized 0..1, or -1 for none.
   - `tracks` @108, `cascade_steps` @112, `adaptive_steps` @116.
-  - `pipeline_flags` @124 (`SE_PIPE_*`: deadline hit 0x1, ML ran 0x2, zxing ROI 0x4, zxing full 0x8, fusion 0x10, still 0x20, fallback localizers 0x40, budget capped 0x80). The last two are described below.
+  - `pipeline_flags` @124 (`SE_PIPE_*`: deadline hit 0x1, ML ran 0x2, zxing ROI 0x4, zxing full 0x8, fusion 0x10, still 0x20, fallback localizers 0x40, budget capped 0x80, Code 128 level 1 chunked 0x100). The last three are described below.
 - **`double se_bench_tier(void)`:** the docs/03 tier workload in ms (desktop i7 WASM simd-st: about 12.6 ms). The tier thresholds in `js/src/tier.ts` and docs/03 use these units.
 - **Frame buffer:** each slot holds ≥ `max_width * max_height` bytes, and **the pointer changes every frame** (FramePool history). JS must call `se_frame_buffer` before every frame. The binding does.
 - **Confirmation in the engine (docs/04 §8):** min length per symbology, per-track dedupe and the (symbology, text) cooldown run inside `se_process_frame`. The worker reports `ready.engineConfirms = true`, and the main thread then skips its `DuplicateFilter`. JS min length and cooldown remain only for the comparator backends (`zxing`, `native`).
@@ -153,9 +153,10 @@ void       se_destroy(se_engine*);
 ### Engine updates (agent J, 2026-12): flags and weak Code 128 reads
 - **`SE_PIPE_FALLBACK_LOC` (0x40):** set when the fallback localizers added candidates for a frame. These run when the normal cascade read nothing and time is left, and they are a full-resolution Code 128 search and 2x QR regions of interest. A set bit means the frame needed the fallback path, which costs extra time.
 - **`SE_PIPE_BUDGET_CAPPED` (0x80):** live mode only. The scheduler capped the frame budget because the frame was blurry or recent frames kept failing. Remaining cascade work resumes on the next frame. It is never set for still decodes.
+- **`SE_PIPE_C1_CHUNKED` (0x100):** live mode only. Code 128 level 1 decoding runs in chunks on tracked candidates. The bit is set when that work was cut by the frame deadline, or when it resumed progress saved from an earlier frame of the same track. It is never set for still decodes.
 - **`se_result.flags` bit0 (inverted):** now set for inverted Code 128 as well as inverted QR. Earlier engine builds set it only for QR, so a client that treated bit0 as "QR only" should stop doing so.
 - **Weak Code 128 reads in live mode:** a Code 128 read with `confidence` below 0.7 needs two frames to be confirmed, so it is emitted one frame later than a strong read. Reads at 0.7 or above are emitted as soon as they decode. Still decodes are not affected.
 
 **TS additions:**
 - `ScanResult.inverted?`, `ScanResult.mirrored?` and `ScanResult.gs1?`: decoded from `se_result.flags` by the SE backend. They are absent for the comparator backends.
-- `SE_PIPE` gains `fallbackLoc` and `budgetCapped`, and `decodePipelineFlags(flags)` and `decodeResultFlags(flags)` are exported from `js/src/backends/se-wasm.ts`.
+- `SE_PIPE` gains `fallbackLoc`, `budgetCapped` and `c1Chunked`, and `decodePipelineFlags(flags)` and `decodeResultFlags(flags)` are exported from `js/src/backends/se-wasm.ts`.

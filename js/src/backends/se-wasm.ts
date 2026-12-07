@@ -87,6 +87,8 @@ export const SE_PIPE = {
   fallbackLoc: 0x40,
   /** Live: blurry or repeatedly failing frame, so the frame budget was capped. */
   budgetCapped: 0x80,
+  /** Live: Code 128 level 1 was cut by the deadline or resumed from an earlier frame. */
+  c1Chunked: 0x100,
 } as const;
 
 /** Decodes se_telemetry.pipeline_flags into named booleans. */
