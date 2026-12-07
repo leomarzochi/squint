@@ -84,6 +84,58 @@ def suite_section(name, ours, zx, full_table=True):
     return L, worse
 
 
+SYMS = (("qr", "QR"), ("code128", "Code 128"))
+
+
+def sym_rate(agg, sym):
+    """(read, n) for one symbology in a bucket/aggregate JSON node, or None if it has none."""
+    s = (agg.get("by_symbology") or {}).get(sym)
+    return (s["read"], s["n"]) if s and s["n"] else None
+
+
+def cmp_section(suite_name, engines):
+    """engines: list of (label, json). One column per engine, per symbology.
+    n/a = the engine does not support that symbology (its images are not run, never counted as misses);
+    '-' = no items of that symbology in the bucket."""
+    L = ["## Comparators on %s (read rate %%, per symbology)" % suite_name, ""]
+    L.append("Open-source engines only. **n/a** = engine does not decode that symbology (not counted as a miss). "
+             "Hard = every bucket except clean, angle-0, small-module-3px, negatives.")
+    L.append("")
+    buckets = engines[0][1].get("bucket_order", list(engines[0][1]["buckets"]))
+
+    def cell(j, node, sym):
+        if sym not in j.get("supports", ("qr", "code128")):
+            return "n/a"
+        r = sym_rate(node, sym)
+        return "-" if r is None else "%.1f" % (100.0 * r[0] / r[1])
+
+    for sym, symname in SYMS:
+        L.append("### %s" % symname)
+        L.append("")
+        L.append("| bucket | " + " | ".join(l for l, _ in engines) + " |")
+        L.append("|---" * (1 + len(engines)) + "|")
+        for b in buckets:
+            if b == "negatives" or not any(sym_rate(j["buckets"].get(b, {}), sym) for _, j in engines):
+                continue
+            L.append("| %s | %s |" % (b, " | ".join(cell(j, j["buckets"].get(b, {}), sym) for _, j in engines)))
+        L.append("| **hard** | %s |" % " | ".join("**%s**" % cell(j, j["hard"], sym) for _, j in engines))
+        L.append("")
+    L.append("### Totals")
+    L.append("")
+    L.append("| engine | supports | QR hard % | C128 hard % | false reads (all images) | ms median / p95 | loadavg_1m |")
+    L.append("|---|---|---|---|---|---|---|")
+    for l, j in engines:
+        L.append("| %s | %s | %s | %s | %d | %s / %s | %s |" % (
+            l, "+".join(j.get("supports", ("qr", "code128"))), cell(j, j["hard"], "qr"), cell(j, j["hard"], "code128"),
+            j["overall"]["false_reads"], ms(j["overall"].get("ms_median")), ms(j["overall"].get("ms_p95")), j.get("loadavg_1m")))
+    L.append("")
+    L.append("Timings are not comparable across engines: `ours` and `zxing-vanilla` are native C++ (1 thread, fastest of 3); "
+             "the comparators run as WASM/JS on the headless Chrome main thread (see each baseline's `repeat` and `loadavg_1m`; "
+             "the machine was shared with ML training, so read rates are the reliable column).")
+    L.append("")
+    return L
+
+
 def soak_section(soaks):
     L = ["## False-read soak (generated negatives, `se-bench --soak`)", ""]
     L.append("| engine | frames | clips | size | wrong-content results | false frames | per frame | ms/frame med / p95 | wall | loadavg start / mean / end |")
@@ -163,6 +215,7 @@ def main():
     ap.add_argument("--suite", action="append", default=[], help="name:ours.json:zxing.json")
     ap.add_argument("--soak", action="append", default=[])
     ap.add_argument("--replay", action="append", default=[])
+    ap.add_argument("--cmp", action="append", default=[], help="suite:label:path.json comparator baseline (open-source engines)")
     ap.add_argument("--ml")
     ap.add_argument("--note", action="append", default=[])
     ap.add_argument("--compact", action="append", default=[], help="suite names printed without the per-bucket table")
@@ -174,6 +227,11 @@ def main():
         L.append("> " + n)
         L.append("")
     head = []
+    cmp_for = {}
+    for spec in a.cmp:
+        sname, label, path = spec.split(":", 2)
+        if os.path.exists(path):
+            cmp_for.setdefault(sname, []).append((label, load(path)))
     for spec in a.suite:
         name, op, zp = spec.split(":")
         ours, zx = load(op), load(zp)
@@ -185,6 +243,8 @@ def main():
             ms(zx["overall"]["ms_median"]), ms(zx["overall"]["ms_p95"]), ms(ours["overall"]["ms_median"]),
             ms(ours["overall"]["ms_p95"])))
         L.extend(sec)
+        if name in cmp_for:
+            L.extend(cmp_section(name, [("ours", ours), ("zxing-vanilla", zx)] + cmp_for[name]))
     if head:
         summary = ["## Headline", "",
                    "| suite | zxing hard % | ours hard % | Δ pts | buckets below zxing | false ours / zxing | zxing med / p95 ms | ours med / p95 ms |",

@@ -50,7 +50,8 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
   - *Result (C):* `se-bench` with the zxing-vanilla + ours adapters, JSON, log2 per-stage histograms, the hard aggregate and loadavg. The quick suite takes about 35 s per engine. `--ml-only` was added by I in wave 2.
 - [x] **P2.4 Browser clip replayer**: a `captureStream` fake camera, playback at the recorded fps, collecting results with timestamps.
   - *Result (B):* `bench/web` replay with a `captureStream` fake camera at the recorded timestamps, Playwright, `.seclip`/`.y4m`. 14/14 synthetic runs read, 0 wrong.
-- [ ] **P2.5 Comparators (open source only):** zxing-wasm, ZBar (`zbar-wasm`), jsQR, quagga2. Commercial SDKs are dropped (their benchmarking terms are unclear).
+- [x] **P2.5 Comparators (open source only):** zxing-wasm, ZBar (`zbar-wasm`), jsQR, quagga2. Commercial SDKs are dropped (their benchmarking terms are unclear).
+  - *Result (Q):* `bench/web/scripts/run-stills.mjs` (headless Chrome) runs all four on the quick and zxing-samples stills and writes `bench/report/baselines/<engine>-{quick,zxing-samples}.json` (se-bench schema); SCOREBOARD has one column per engine, n/a for the other symbology. Hard read rate on quick, QR / C128: ours 71.7 / 79.4, zxing 55.6 / 42.1 (zxing-wasm matches native exactly: 1081/1976), ZBar 33.9 / 6.1, jsQR 8.8 / n/a, quagga2 n/a / 7.2 (28 false reads). The replay clips still only run zxing-wasm.
 - [ ] **P2.6 Record the real clips** (≥ 150) on the 3 reference phones. The condition tags follow [07](07-benchmark-and-qa.md).
   - **Owner-only:** agents have no phones. Use the demo record mode.
 - [x] **P2.7 Report generator** (HTML table, diff against a baseline JSON, regression flags).

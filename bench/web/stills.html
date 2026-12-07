@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>bench stills (open-source comparators)</title>
+<!-- Driven by scripts/run-stills.mjs. Decodes one image at a time on the main thread; no UI. -->
+<script src="/lib/jsqr/dist/jsQR.js"></script>
+<script src="/lib/quagga/dist/quagga.min.js"></script>
+<script type="module">
+import { ZBarScanner, ZBarSymbolType, ZBarConfigType, ZBarImage, scanImageData } from "/lib/zbar/dist/inlined/index.mjs";
+import * as zxing from "/lib/zxing-wasm/dist/es/reader/index.js";
+
+let zscan;
+const engines = {
+  async init(name) {
+    if (name === "zbar-wasm") {
+      zscan = await ZBarScanner.create();
+      for (const t of Object.values(ZBarSymbolType)) if (typeof t === "number") zscan.setConfig(t, ZBarConfigType.ZBAR_CFG_ENABLE, 0);
+      zscan.setConfig(ZBarSymbolType.ZBAR_QRCODE, ZBarConfigType.ZBAR_CFG_ENABLE, 1);
+      zscan.setConfig(ZBarSymbolType.ZBAR_CODE128, ZBarConfigType.ZBAR_CFG_ENABLE, 1);
+    } else if (name === "zxing-wasm") {
+      await zxing.prepareZXingModule({ overrides: { locateFile: (p) => "/lib/zxing-wasm/dist/reader/" + p }, fireImmediately: true });
+    }
+  },
+  "zbar-wasm": async (id) => {
+    const syms = await scanImageData(id, zscan);
+    return syms.map((s) => ({ sym: s.typeName === "ZBAR_QRCODE" ? "qr" : s.typeName === "ZBAR_CODE128" ? "code128" : s.typeName,
+      text: s.decode() }));
+  },
+  "zxing-wasm": async (id) => {
+    const rs = await zxing.readBarcodes(id, { formats: ["QRCode", "Code128"], textMode: "Plain", maxNumberOfSymbols: 255 });
+    return rs.filter((r) => r.isValid).map((r) => ({ sym: r.format === "QRCode" ? "qr" : r.format === "Code128" ? "code128" : r.format, text: r.text }));
+  },
+  jsqr: async (id) => {
+    const r = jsQR(id.data, id.width, id.height, { inversionAttempts: "attemptBoth" });
+    return r ? [{ sym: "qr", text: r.data }] : [];
+  },
+  quagga2: (id, url) => new Promise((resolve) => {
+    Quagga.decodeSingle({ src: url, numOfWorkers: 0, locate: true, inputStream: { size: Math.max(id.width, 640) },
+      decoder: { readers: ["code_128_reader"] } }, (r) => {
+      resolve(r && r.codeResult && r.codeResult.code ? [{ sym: "code128", text: r.codeResult.code }] : []);
+    });
+  }),
+};
+
+async function load(path) {
+  const blob = await (await fetch(path)).blob();
+  const bmp = await createImageBitmap(blob);
+  const c = new OffscreenCanvas(bmp.width, bmp.height);
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0);
+  const id = g.getImageData(0, 0, bmp.width, bmp.height);
+  bmp.close();
+  return { id, url: URL.createObjectURL(blob) };
+}
+
+// window.runStills(engine, [paths]) -> [{p, ms, det:[{sym,text}]}]
+window.runStills = async (name, paths, repeat) => {
+  await engines.init(name);
+  const run = engines[name];
+  const warm = await load(paths[0]);
+  await run(warm.id, warm.url); await run(warm.id, warm.url);
+  const out = [];
+  for (const p of paths) {
+    const { id, url } = await load(p);
+    let best = 1e9, det = [];
+    try {
+      for (let r = 0; r < repeat; r++) {
+        const t0 = performance.now();
+        det = await run(id, url);
+        best = Math.min(best, performance.now() - t0);
+      }
+    } catch (e) { det = []; out.push({ p, ms: 0, det, err: String(e) }); URL.revokeObjectURL(url); continue; }
+    URL.revokeObjectURL(url);
+    out.push({ p, ms: best, det });
+  }
+  return out;
+};
+window.__ready = true;
+</script>

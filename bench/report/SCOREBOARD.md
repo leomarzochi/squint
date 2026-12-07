@@ -1,6 +1,6 @@
 # Scoreboard: ours vs zxing-vanilla
 
-Generated 2026-11-27 20:09 by `bench/report/scoreboard.py` (agent I). Native Intel i7, other agents sharing the CPU: **read the load average next to every timing**.
+Generated 2026-12-06 21:32 by `bench/report/scoreboard.py` (agent I). Native Intel i7, other agents sharing the CPU: **read the load average next to every timing**.
 
 > Engine: dist/engine 0.2.0 (ABI 2, agent G final, core/api/pipeline.cpp md5 1cc0f15e). Native runs: build/I-native, frozen binary. ours = se_decode_image (still mode: full cascade, NO deadline, so the large p95 is expected and justified); ours-live = se_process_frame with a 30 ms budget (soak).
 
@@ -58,6 +58,87 @@ ours = `ours`, 2026-11-27T18:57:22, threads 1, repeat 3, loadavg_1m **3.24** · 
 - P3 gate, +15 pts on hard: **met** (+26.7 pts)
 - P4 gate, ≥ 85% on dark-0.15/glare-large/blur-motion-8px: **NOT met** (dark-0.15 100.0%, glare-large 75.0%, blur-motion-8px 55.3%)
 
+## Comparators on quick (read rate %, per symbology)
+
+Open-source engines only. **n/a** = engine does not decode that symbology (not counted as a miss). Hard = every bucket except clean, angle-0, small-module-3px, negatives.
+
+### QR
+
+| bucket | ours | zxing-vanilla | zbar-wasm | zxing-wasm | jsqr | quagga2 |
+|---|---|---|---|---|---|---|
+| clean | 100.0 | 100.0 | 100.0 | 100.0 | 13.2 | n/a |
+| blur-motion-2px | 100.0 | 100.0 | 94.7 | 100.0 | 10.5 | n/a |
+| blur-motion-5px | 100.0 | 92.1 | 21.1 | 92.1 | 0.0 | n/a |
+| blur-motion-8px | 50.0 | 26.3 | 0.0 | 26.3 | 0.0 | n/a |
+| blur-motion-12px | 23.7 | 0.0 | 0.0 | 0.0 | 0.0 | n/a |
+| blur-defocus-1 | 100.0 | 100.0 | 81.6 | 100.0 | 10.5 | n/a |
+| blur-defocus-2 | 65.8 | 34.2 | 2.6 | 34.2 | 0.0 | n/a |
+| blur-defocus-3 | 7.9 | 0.0 | 0.0 | 0.0 | 0.0 | n/a |
+| glare-small | 89.5 | 78.9 | 86.8 | 78.9 | 23.7 | n/a |
+| glare-large | 50.0 | 21.1 | 21.1 | 21.1 | 0.0 | n/a |
+| glare-stripe | 52.6 | 10.5 | 18.4 | 10.5 | 2.6 | n/a |
+| contrast-40% | 100.0 | 100.0 | 10.5 | 100.0 | 5.3 | n/a |
+| contrast-25% | 97.4 | 36.8 | 0.0 | 36.8 | 0.0 | n/a |
+| contrast-15% | 39.5 | 0.0 | 0.0 | 0.0 | 0.0 | n/a |
+| contrast-10% | 2.6 | 0.0 | 0.0 | 0.0 | 0.0 | n/a |
+| dark-0.3 | 100.0 | 100.0 | 89.5 | 100.0 | 28.9 | n/a |
+| dark-0.15 | 100.0 | 100.0 | 26.3 | 100.0 | 15.8 | n/a |
+| dark-0.08 | 100.0 | 84.2 | 0.0 | 84.2 | 0.0 | n/a |
+| small-module-3px | 100.0 | 100.0 | 94.7 | 100.0 | 7.9 | n/a |
+| small-module-2px | 100.0 | 89.5 | 55.3 | 89.5 | 5.3 | n/a |
+| small-module-1.5px | 71.1 | 7.9 | 0.0 | 7.9 | 0.0 | n/a |
+| small-module-1.2px | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | n/a |
+| angle-0 | 100.0 | 100.0 | 100.0 | 100.0 | 18.4 | n/a |
+| angle-30 | 100.0 | 100.0 | 86.8 | 100.0 | 42.1 | n/a |
+| angle-60 | 100.0 | 100.0 | 89.5 | 100.0 | 39.5 | n/a |
+| curved | 100.0 | 97.4 | 94.7 | 97.4 | 18.4 | n/a |
+| **hard** | **71.7** | **55.6** | **33.9** | **55.6** | **8.8** | **n/a** |
+
+### Code 128
+
+| bucket | ours | zxing-vanilla | zbar-wasm | zxing-wasm | jsqr | quagga2 |
+|---|---|---|---|---|---|---|
+| clean | 100.0 | 100.0 | 13.2 | 100.0 | n/a | 28.9 |
+| blur-motion-2px | 100.0 | 100.0 | 2.6 | 100.0 | n/a | 13.2 |
+| blur-motion-5px | 86.8 | 71.1 | 0.0 | 71.1 | n/a | 10.5 |
+| blur-motion-8px | 60.5 | 47.4 | 0.0 | 47.4 | n/a | 10.5 |
+| blur-motion-12px | 47.4 | 21.1 | 0.0 | 21.1 | n/a | 0.0 |
+| blur-defocus-1 | 100.0 | 100.0 | 0.0 | 100.0 | n/a | 21.1 |
+| blur-defocus-2 | 50.0 | 10.5 | 0.0 | 10.5 | n/a | 0.0 |
+| blur-defocus-3 | 18.4 | 2.6 | 0.0 | 2.6 | n/a | 0.0 |
+| glare-small | 100.0 | 100.0 | 2.6 | 100.0 | n/a | 21.1 |
+| glare-large | 100.0 | 68.4 | 10.5 | 68.4 | n/a | 10.5 |
+| glare-stripe | 81.6 | 18.4 | 13.2 | 18.4 | n/a | 10.5 |
+| contrast-40% | 100.0 | 2.6 | 0.0 | 2.6 | n/a | 0.0 |
+| contrast-25% | 84.2 | 2.6 | 0.0 | 2.6 | n/a | 0.0 |
+| contrast-15% | 68.4 | 0.0 | 0.0 | 0.0 | n/a | 0.0 |
+| contrast-10% | 2.6 | 0.0 | 0.0 | 0.0 | n/a | 0.0 |
+| dark-0.3 | 100.0 | 100.0 | 5.3 | 100.0 | n/a | 13.2 |
+| dark-0.15 | 100.0 | 78.9 | 0.0 | 78.9 | n/a | 0.0 |
+| dark-0.08 | 100.0 | 5.3 | 0.0 | 5.3 | n/a | 0.0 |
+| small-module-3px | 97.4 | 97.4 | 10.5 | 97.4 | n/a | 31.6 |
+| small-module-2px | 100.0 | 97.4 | 42.1 | 97.4 | n/a | 23.7 |
+| small-module-1.5px | 89.5 | 42.1 | 34.2 | 42.1 | n/a | 2.6 |
+| small-module-1.2px | 39.5 | 2.6 | 2.6 | 2.6 | n/a | 0.0 |
+| angle-0 | 100.0 | 100.0 | 21.1 | 100.0 | n/a | 15.8 |
+| angle-30 | 100.0 | 0.0 | 0.0 | 0.0 | n/a | 10.5 |
+| angle-60 | 97.4 | 0.0 | 0.0 | 0.0 | n/a | 10.5 |
+| curved | 100.0 | 97.4 | 26.3 | 97.4 | n/a | 7.9 |
+| **hard** | **79.4** | **42.1** | **6.1** | **42.1** | **n/a** | **7.2** |
+
+### Totals
+
+| engine | supports | QR hard % | C128 hard % | false reads (all images) | ms median / p95 | loadavg_1m |
+|---|---|---|---|---|---|---|
+| ours | qr+code128 | 71.7 | 79.4 | 0 | 3.43 / 173.50 | 3.24 |
+| zxing-vanilla | qr+code128 | 55.6 | 42.1 | 0 | 4.30 / 5.68 | 5.24 |
+| zbar-wasm | qr+code128 | 33.9 | 6.1 | 1 | 30.70 / 33.55 | 16.96 |
+| zxing-wasm | qr+code128 | 55.6 | 42.1 | 0 | 7.50 / 11.60 | 5.7 |
+| jsqr | qr | 8.8 | n/a | 0 | 605.95 / 1047.40 | 46.69 |
+| quagga2 | code128 | n/a | 7.2 | 28 | 65.80 / 126.45 | 43.61 |
+
+Timings are not comparable across engines: `ours` and `zxing-vanilla` are native C++ (1 thread, fastest of 3); the comparators run as WASM/JS on the headless Chrome main thread (see each baseline's `repeat` and `loadavg_1m`; the machine was shared with ML training, so read rates are the reliable column).
+
 ## full (9990 images)
 
 ours = `ours`, 2026-11-27T18:59:50, threads 3, repeat 1, loadavg_1m **5.0** · zxing = `zxing-vanilla`, loadavg_1m 8.3
@@ -82,6 +163,41 @@ ours = `ours`, 2026-11-27T18:57:33, threads 1, repeat 3, loadavg_1m **3.21** · 
 
 - P3 gate, ≥ zxing on every bucket: **met**
 - P3 gate, +15 pts on hard: **NOT met** (+5.7 pts)
+
+## Comparators on zxing-samples (read rate %, per symbology)
+
+Open-source engines only. **n/a** = engine does not decode that symbology (not counted as a miss). Hard = every bucket except clean, angle-0, small-module-3px, negatives.
+
+### QR
+
+| bucket | ours | zxing-vanilla | zbar-wasm | zxing-wasm | jsqr | quagga2 |
+|---|---|---|---|---|---|---|
+| zxing-qrcode-1 | 100.0 | 100.0 | 45.8 | 100.0 | 58.3 | n/a |
+| zxing-qrcode-2 | 97.2 | 91.7 | 52.8 | 91.7 | 44.4 | n/a |
+| zxing-qrcode-3 | 100.0 | 100.0 | 98.1 | 100.0 | 94.2 | n/a |
+| zxing-qrcode-4 | 91.7 | 62.5 | 62.5 | 62.5 | 62.5 | n/a |
+| **hard** | **97.8** | **91.2** | **70.6** | **91.2** | **69.1** | **n/a** |
+
+### Code 128
+
+| bucket | ours | zxing-vanilla | zbar-wasm | zxing-wasm | jsqr | quagga2 |
+|---|---|---|---|---|---|---|
+| zxing-code128-1 | 100.0 | 100.0 | 83.3 | 100.0 | n/a | 16.7 |
+| zxing-code128-2 | 100.0 | 100.0 | 93.8 | 100.0 | n/a | 56.2 |
+| **hard** | **100.0** | **100.0** | **90.9** | **100.0** | **n/a** | **45.5** |
+
+### Totals
+
+| engine | supports | QR hard % | C128 hard % | false reads (all images) | ms median / p95 | loadavg_1m |
+|---|---|---|---|---|---|---|
+| ours | qr+code128 | 97.8 | 100.0 | 0 | 2.21 / 98.29 | 3.21 |
+| zxing-vanilla | qr+code128 | 91.2 | 100.0 | 0 | 0.72 / 3.69 | 4.98 |
+| zbar-wasm | qr+code128 | 70.6 | 90.9 | 9 | 3.80 / 28.09 | 12.04 |
+| zxing-wasm | qr+code128 | 91.2 | 100.0 | 0 | 2.45 / 10.80 | 15.68 |
+| jsqr | qr | 69.1 | n/a | 10 | 10.50 / 292.64 | 16.31 |
+| quagga2 | code128 | n/a | 45.5 | 1 | 95.90 / 146.03 | 16.83 |
+
+Timings are not comparable across engines: `ours` and `zxing-vanilla` are native C++ (1 thread, fastest of 3); the comparators run as WASM/JS on the headless Chrome main thread (see each baseline's `repeat` and `loadavg_1m`; the machine was shared with ML training, so read rates are the reliable column).
 
 ## False-read soak (generated negatives, `se-bench --soak`)
 
@@ -131,26 +247,3 @@ False reads for `ours-live` (first 1):
 
 Recall **96.8%** at **0.37 FP/frame** (min_score 0.314, all buckets); negatives 1.03 FP/frame; latency median 15.68 ms / p95 31.48 ms native (loadavg 36.98, threads 2).
 
-
-## Wave 3, agent L (2026-11-28): preprocess deblur / low-contrast work
-
-All runs are synth-quick (2052 images) with `se_decode_image` (still mode). **L** = the repository build (build/L-native) with the new preprocess kernels and the other agents' current code. It ran on 1 thread with repeat 3 at load 4.0. **L+patch** = the same build plus the proposed pipeline diff `bench/patches/L-pipeline-deblur-smooth.diff` (not yet applied by J). It ran on 2 threads with repeat 1 at load 4.4. G = bench/out/G-ours-quick.json (load 12). False reads were 0 in all runs.
-
-| bucket | G % | L % | L+patch % | G p95 ms | L p95 ms | L+patch p95 ms |
-|---|---|---|---|---|---|---|
-| blur-motion-5px | 93.4 | 93.4 | 100.0 | 61.5 | 37.8 | 51.1 |
-| blur-motion-8px | 55.3 | 59.2 | **84.2** | 306.6 | 303.7 | 332.4 |
-| blur-motion-12px | 35.5 | 36.8 | 63.2 | 368.2 | 347.4 | 394.8 |
-| blur-defocus-2 | 57.9 | 60.5 | 71.0 | 166.0 | 176.1 | 202.9 |
-| blur-defocus-3 | 13.2 | 17.1 | 25.0 | 308.8 | 239.3 | 331.9 |
-| glare-large | 75.0 | **84.2** | 84.2 | 171.3 | 114.3 | 164.9 |
-| glare-stripe | 67.1 | 67.1 | 67.1 | 122.4 | 132.1 | 165.7 |
-| contrast-25% | 90.8 | 90.8 | 92.1 | 57.6 | 47.1 | 65.6 |
-| contrast-15% | 53.9 | 53.9 | 61.8 | 268.3 | 257.5 | 386.7 |
-| contrast-10% | 2.6 | 2.6 | 23.7 | 305.9 | 317.6 | 418.7 |
-| small-module-1.5px | 80.3 | 84.2 | 84.2 | 210.3 | 160.9 | 193.6 |
-| small-module-1.2px | 19.7 | 18.4 | 19.7 | 280.7 | 227.4 | 305.1 |
-| **HARD** | **75.6** | **76.6** | **81.3** | 188.5 | 176.5 | 223.9 |
-| **OVERALL** | **78.3** | **79.2** | **83.4** | 203.4 | 177.0 | 222.9 |
-
-The buckets not listed are unchanged in read rate. The glare-large gain in the L column comes from the other agents' changes, not from preprocessing (the mask sweep showed no gain). The P4 gate (≥ 85% on dark-0.15, glare-large and blur-motion-8px) is still not met: dark-0.15 is at 100%, while glare-large and blur-motion-8px (with the patch) are both at 84.2%, one image short. Against G, the L column has no read-rate drop above 2 points (small-1.2px is −1.3, one image). Its p95 is up by more than 5% on blur-defocus-2 (+6%) and glare-stripe (+8%), from the new PSF sweep inside the still-mode deblur step, which has no deadline. This is justified as before. dark-0.3 (3.5 → 3.7 ms) is timer noise.

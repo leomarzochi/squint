@@ -9,7 +9,8 @@ Written by agent C (wave 1). Owner from wave 2: agent I, including `bench/web/`.
 | `cli/` | `se-bench`, the native C++ CLI (adapters: `zxing-vanilla`; `ours` and `ours-live` when target `se_api` exists). Also `--ml-only` and `--soak` |
 | `run.sh` | builds `build/C-native`, generates the suite if it is missing, runs it, writes JSON + HTML diffed against the baseline |
 | `report/report.py` | JSON → HTML (buckets × engines), baseline diff, regression flags |
-| `report/baselines/` | baselines: `zxing-vanilla-{quick,full,zxing-samples}.json` (+ .html) |
+| `web/scripts/run-stills.mjs` | still-image runner for the open-source comparators (`zbar-wasm`, `zxing-wasm`, `jsqr`, `quagga2`) in headless Chrome; same JSON as se-bench |
+| `report/baselines/` | baselines: `zxing-vanilla-{quick,full,zxing-samples}.json` (+ .html), `<comparator>-{quick,zxing-samples}.json` |
 | `report/scoreboard.py` → `report/SCOREBOARD.md` | the short markdown scoreboard (ours vs zxing per bucket, gates, soak, replay, ML) |
 | `report/contact-sheets/` | one PNG per synth bucket (top: full frames at 1/2 scale; below: native crops at 2x nearest) |
 

@@ -32,9 +32,10 @@ No algorithm change is accepted without numbers. The benchmark exists before the
 - **Comparators:**
   Open-source projects only. Commercial SDKs are not benchmarked, because their license terms on benchmarking are unclear.
   - `zxing-wasm` (vanilla zxing-cpp in WASM): the baseline.
-  - ZBar (`zbar-wasm`): QR + Code 128.
-  - `jsQR`: QR only.
-  - `quagga2`: Code 128 only.
+  - ZBar (`@undecaf/zbar-wasm` 0.11.0, LGPL-2.1+, so a bench devDependency only and never bundled into `js/`): QR + Code 128.
+  - `jsQR` 1.4.0 (Apache-2.0): QR only.
+  - `@ericblade/quagga2` 1.14.1 (MIT): Code 128 only.
+  - On stills they run through `bench/web/scripts/run-stills.mjs` (`node scripts/run-stills.mjs --engine zbar-wasm|zxing-wasm|jsqr|quagga2 --suite quick|zxing`), which writes the same JSON as `se-bench`. Single-symbology engines only see their own symbology (plus negatives); the other symbology is n/a, not a miss.
 - **Report** (`bench/report`): an HTML table of buckets × engines, with diffs against the main branch and a regression flag (above 2% read rate or above 5% p95).
 
 ## Acceptance gates
