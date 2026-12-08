@@ -137,6 +137,7 @@ async function start(): Promise<void> {
       symbologies: ["qr", "code128"],
       backend,
       wasmBaseUrl: new URL("engine/", document.baseURI).href,
+      beep: $<HTMLInputElement>("beep").checked,
       torch: $<HTMLSelectElement>("torchMode").value as "manual" | "auto" | "off",
       createWorker: () => new Worker(new URL("./engine-worker.ts", import.meta.url), { type: "module" }),
     });
@@ -188,6 +189,12 @@ $<HTMLSelectElement>("backend").onchange = () => { if (scanner) void start(); };
 $<HTMLSelectElement>("torchMode").onchange = () => scanner?.setConfig({ torch: $<HTMLSelectElement>("torchMode").value as "manual" | "auto" | "off" });
 torchBtn.onclick = async () => { if (scanner) await scanner.setTorch(!torchOn); };
 recBtn.onclick = () => (recorder ? stopRecording() : startRecording());
+const beepBox = $<HTMLInputElement>("beep");
+try { beepBox.checked = localStorage.getItem("wse.demo.beep") !== "0"; } catch { /* storage blocked */ }
+beepBox.onchange = () => {
+  try { localStorage.setItem("wse.demo.beep", beepBox.checked ? "1" : "0"); } catch { /* ignore */ }
+  scanner?.setConfig({ beep: beepBox.checked });
+};
 $<HTMLInputElement>("debug").onchange = (e) => ($<HTMLElement>("debugPanel").hidden = !(e.target as HTMLInputElement).checked);
 
 void detectCapabilities().then((c) => {

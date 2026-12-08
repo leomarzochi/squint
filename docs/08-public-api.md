@@ -91,6 +91,14 @@ The authoritative types are `js/src/types.ts` and `js/src/scanner.ts`. Differenc
 - **Tiering:** the core-count rule (≤ 4 cores → low) now applies only when the bench is 20 ms or slower, because WebKit reports 4 cores on every device with fewer than 8. The tier cache key moved to `wse.tier.v3`.
 - **Cross-origin isolation on WebKit:** Safari supports only `Cross-Origin-Embedder-Policy: require-corp`. With `credentialless`, as the demo and bench dev servers send, a WebKit page is not isolated and the scanner runs `simd-st`. `SE_WEBKIT_COEP=1` makes those servers send `require-corp` to WebKit. This is opt-in because it has not been verified on an iPhone yet.
 
+### Read feedback: beep and vibrate (agent U, 2026-12-07)
+- **`ScannerConfig.beep?: boolean`** (default `false`) plays a short beep (about 80 ms, 2 kHz square wave with a quick attack and decay, generated with Web Audio, no audio files) each time a `result` event is emitted. **`vibrate?: boolean`** (default `false`) calls `navigator.vibrate(50)` at the same point where the browser supports it (not on iOS). The demo turns the beep on by default and remembers the choice in `localStorage`.
+- Both can be changed at runtime with `setConfig({ beep, vibrate })`. There is no separate `setBeep`.
+- The beep follows the emitted result, so it respects the engine confirmation and the duplicate cooldown: a code held in view beeps once per cooldown window, not once per frame. With `duplicateCooldownMs: 0` a beep is still limited to one per 250 ms.
+- The beep runs on the main thread, next to the `result` event. The `AudioContext` is created lazily, only when `beep` is on.
+- **User gesture:** iOS and other WebKit browsers only start audio after a user gesture. The scanner creates and resumes its `AudioContext` inside `attach()` and inside `setConfig({ beep: true })`, so call both from a click or tap handler (a Start button, or the checkbox). If `attach()` runs without a gesture, the first beep may stay silent until the context is resumed by a later `setConfig({ beep: true })` from a gesture.
+- When `beep` and `vibrate` are both off, there is no AudioContext, no timer and no allocation per result.
+
 ## Error codes (`ScanError.code`)
 `camera-denied`, `camera-not-found`, `camera-in-use`, `wasm-load-failed`, `unsupported-browser`, `worker-crashed` (the worker is restarted automatically once), and `invalid-config` (added by B: an empty or non-v1 symbology list, or a non-normalized ROI). `ScanError` also has a `recoverable` flag.
 

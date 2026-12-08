@@ -81,3 +81,31 @@ describe('luma helpers', () => {
     expect(videoToElementTransform(1280, 720, 640, 640)).toEqual({ scale: 640 / 720, dx: (640 - 1280 * (640 / 720)) / 2, dy: 0 });
   });
 });
+
+describe('beep', () => {
+  it('beeps once per accepted read, never when off, not for cooldown repeats', async () => {
+    const { Beeper } = await import('../src/beep');
+    let made = 0, started = 0;
+    class FakeCtx {
+      state = 'running'; currentTime = 0; destination = {};
+      constructor() { made++; }
+      resume() { return Promise.resolve(); }
+      close() { return Promise.resolve(); }
+      createOscillator() { return { type: '', frequency: { value: 0 }, connect: (n: unknown) => n, start() { started++; }, stop() {} }; }
+      createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (n: unknown) => n }; }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeCtx;
+    const off = new Beeper();
+    off.unlock(); off.play(0);
+    expect(made + started).toBe(0);
+    const b = new Beeper();
+    b.on = true;
+    b.unlock(); b.unlock();
+    expect(made).toBe(1);
+    const dup = new DuplicateFilter(1500);
+    const r = { symbology: 'qr', text: 'a' };
+    for (const t of [0, 100, 600, 1000, 2000]) if (dup.accept(r, t)) b.play(t);
+    expect(started).toBe(1); // only t=0 passes the cooldown filter
+    delete (globalThis as { AudioContext?: unknown }).AudioContext;
+  });
+});

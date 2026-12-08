@@ -1,5 +1,6 @@
 // P1.5 Scanner API (docs/08). The main thread does camera control, frame hand-off and events only.
 import { CameraController, FocusKicker, LowLightController } from './camera.js';
+import { Beeper } from './beep.js';
 import { chooseVariant, detectCapabilities } from './caps.js';
 import { currentFramePathEnv, processingSize, selectFramePaths } from './frame-path.js';
 import { FrameSource, type FrameSourceMode } from './frame-source.js';
@@ -140,6 +141,7 @@ class ScannerImpl implements Scanner {
   private lastTickDropped = 0;
   private lastTel: { t: Telemetry; at: number } | null = null;
   private dup: DuplicateFilter;
+  private beeper = new Beeper();
   /** Set from 'ready': the backend dedupes / applies min lengths itself. */
   private engineConfirms = false;
   private lowLight: LowLightController | null = null;
@@ -178,6 +180,8 @@ class ScannerImpl implements Scanner {
     this.wasmUrl = wasmUrl;
     this.engineCfg = resolveEngineConfig(cfg);
     this.dup = new DuplicateFilter(cfg.duplicateCooldownMs ?? 1500);
+    this.beeper.on = cfg.beep === true;
+    this.beeper.vibrate = cfg.vibrate === true;
     this.camera = new CameraController({ log: (...a) => console.info('[web-scan-engine]', ...a) });
     this.info = { variant, variantReason, tier: 'low', benchMs: -1, version: '', backend: cfg.backend ?? 'se', caps, frameSource: null };
   }
@@ -269,7 +273,10 @@ class ScannerImpl implements Scanner {
             const sr = toScanResult(r, ts);
             this.kicker.notifyDecode(performance.now());
             // SE ABI 2+ does confirmation + cooldown in the engine; the JS filter is the comparator fallback.
-            if (this.engineConfirms || this.dup.accept(sr, performance.now())) this.emit('result', sr);
+            if (this.engineConfirms || this.dup.accept(sr, performance.now())) {
+              this.beeper.play(performance.now());
+              this.emit('result', sr);
+            }
           }
         }
         if (m.telemetry) this.onTelemetry(m.telemetry);
@@ -373,6 +380,7 @@ class ScannerImpl implements Scanner {
 
   async attach(target: HTMLVideoElement | HTMLElement, opts: AttachOptions = {}): Promise<void> {
     if (this.destroyed) throw new ScanError('invalid-config', 'scanner destroyed');
+    this.beeper.unlock();
     this.detachSource();
     this.attachStartedAt = performance.now();
     let video: HTMLVideoElement;
@@ -638,6 +646,8 @@ class ScannerImpl implements Scanner {
     validateConfig(next);
     this.cfg = next;
     if (partial.duplicateCooldownMs !== undefined) this.dup.cooldownMs = partial.duplicateCooldownMs;
+    if (partial.beep !== undefined) { this.beeper.on = partial.beep; this.beeper.unlock(); }
+    if (partial.vibrate !== undefined) this.beeper.vibrate = partial.vibrate;
     if (partial.torch && this.lowLight) this.lowLight.setTorchMode(partial.torch);
     const e = resolveEngineConfig(next, this.info.tier);
     this.engineCfg = e;
@@ -717,6 +727,7 @@ class ScannerImpl implements Scanner {
     this.detachSource();
     this.unlisten?.();
     this.unlisten = null;
+    this.beeper.close();
     if (this.hiddenTimer) clearTimeout(this.hiddenTimer);
     this.camera.stop();
     if (this.video) {

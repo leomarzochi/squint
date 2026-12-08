@@ -40,6 +40,10 @@ export interface ScannerConfig {
   regionOfInterest?: Rect;
   minLength?: Partial<Record<V1Symbology, number>>;
   debugOverlay?: boolean;
+  /** Play a short beep on each emitted result. Default false. The audio unlocks at attach() or setConfig({ beep: true }), so call those from a user gesture (iOS). */
+  beep?: boolean;
+  /** Vibrate 50 ms on each emitted result where navigator.vibrate exists (not iOS). Default false. */
+  vibrate?: boolean;
   // ---- additions beyond docs/08 (harness / integration) ----
   /** Decoder backend in the worker. Default 'se'. 'zxing' needs a worker built with zxing-wasm (see demo/). */
   backend?: BackendKind;
