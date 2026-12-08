@@ -1,6 +1,7 @@
 // P1.4 worker protocol (docs/08 "Worker protocol").
 import type { EngineTelemetryExtras } from './backend.js';
-import type { BackendKind, DebugOptions, Rect, ScanErrorCode, StageName, Tier, V1Symbology, Variant } from './types.js';
+import type { DutyState, SchedulerOptions } from './scheduler.js';
+import type { BackendKind, DebugOptions, FramePath, Rect, ScanErrorCode, StageName, Tier, V1Symbology, Variant } from './types.js';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -14,6 +15,10 @@ export interface EngineConfig {
   minLength: Partial<Record<V1Symbology, number>>;
   duplicateCooldownMs: number;
   debug: DebugOptions;
+  /** Processing-rate scheduler (docs/03 "Power"). Absent = uncapped, no idle duty cycling. */
+  rate?: SchedulerOptions;
+  /** Processing resolution as the short side (720 = 1280x720 box). Absent = the tier's size. */
+  resolution?: number;
 }
 
 /** A result as produced by a backend (frame-pixel quad, no frame metadata yet). */
@@ -59,6 +64,29 @@ export interface WorkerTelemetry {
   engine?: EngineTelemetryExtras;
   /** Frames processed by the worker since init. */
   processed: number;
+  /** Means over the frames processed since the previous telemetry message (see FrameTiming). */
+  timing?: FrameTiming;
+  /** Size the engine processed when it differs from frameWidth x frameHeight (downscaled or rotated). */
+  processSize?: { w: number; h: number };
+  /** Scheduler state and current target rate (0 = uncapped). */
+  duty?: DutyState;
+  rateFps?: number;
+  /** worker-mstp: frames skipped by the rate cap / idle duty cycle (not congestion). */
+  workerThrottled?: number;
+  /** Frames the worker dropped itself (worker-mstp path: a newer frame replaced an unprocessed one). */
+  workerDropped?: number;
+}
+
+/** Per-frame cost, averaged over the frames since the previous telemetry message. */
+export interface FrameTiming {
+  /** Main-thread acquisition: new VideoFrame(video) / createImageBitmap / MSTP read hand-off. */
+  acquireMainMs: number;
+  /** Worker: frame → Y8 in the engine buffer (copyTo, WebGL readback or canvas + RGBA→Y). */
+  acquireWorkerMs: number;
+  /** Backend process() (the engine itself). */
+  engineMs: number;
+  /** Frames averaged. */
+  frames: number;
 }
 
 // ---- main → worker ----
@@ -82,7 +110,22 @@ export interface FrameMsg {
   h: number;
   /** ArrayBuffer = raw Y8, w*h bytes, stride w. */
   frame: FramePayload;
+  /** Main-thread ms spent acquiring this frame (telemetry). */
+  acquireMs?: number;
+  /** Frame path that produced it ('webgl' asks the worker for the WebGL luma readback). */
+  path?: FramePath;
 }
+/**
+ * worker-mstp path: the main thread transfers a clone of the camera track; the worker reads it with
+ * MediaStreamTrackProcessor and processes the newest frame whenever the previous one is done.
+ */
+export interface TrackMsg {
+  type: 'track';
+  track: MediaStreamTrack;
+  /** performance.timeOrigin of the main thread: worker timestamps are converted to the main clock. */
+  timeOrigin: number;
+}
+export interface TrackStopMsg { type: 'trackStop' }
 export interface ConfigMsg { type: 'config'; config: Partial<EngineConfig> }
 export interface RoiMsg { type: 'roi'; rect: Rect | null }
 export interface PauseMsg { type: 'pause' }
@@ -95,7 +138,7 @@ export interface DecodeImageMsg {
 }
 export interface DestroyMsg { type: 'destroy' }
 
-export type MainToWorker = InitMsg | FrameMsg | ConfigMsg | RoiMsg | PauseMsg | ResumeMsg | DecodeImageMsg | DestroyMsg;
+export type MainToWorker = InitMsg | FrameMsg | TrackMsg | TrackStopMsg | ConfigMsg | RoiMsg | PauseMsg | ResumeMsg | DecodeImageMsg | DestroyMsg;
 
 // ---- worker → main ----
 export interface ReadyMsg {
@@ -108,10 +151,22 @@ export interface ReadyMsg {
   backend: BackendKind;
   /** The backend applies min length + duplicate cooldown itself (SE ABI 2+): main skips its DuplicateFilter. */
   engineConfirms?: boolean;
+  /** What the worker global exposes (frame path selection). */
+  workerCaps?: WorkerCaps;
+}
+
+export interface WorkerCaps {
+  mstp: boolean;
+  videoFrame: boolean;
+  webgl2: boolean;
 }
 export interface ProcessedMsg {
   type: 'processed';
   id: number;
+  /** Frame arrival time on the main-thread clock (set for frames the worker read itself). */
+  ts?: number;
+  /** Rate cap / idle duty cycle: the main thread waits this long before sending the next frame. */
+  holdMs?: number;
   /** Omitted when empty (docs/08). */
   results?: WireResult[];
   /** Throttled to 2 Hz unless debug.telemetryEveryFrame. */
@@ -124,11 +179,13 @@ export interface ProcessedMsg {
 export interface ImageResultMsg { type: 'imageResult'; reqId: number; results: WireResult[]; error?: string }
 export interface ErrorMsg { type: 'error'; code: ScanErrorCode; message: string; fatal: boolean }
 export interface DestroyedMsg { type: 'destroyed' }
+/** worker-mstp: ok after the first frame was read, or the reason it cannot run (main falls back). */
+export interface TrackStateMsg { type: 'trackState'; ok: boolean; error?: string }
 
-export type WorkerToMain = ReadyMsg | ProcessedMsg | ImageResultMsg | ErrorMsg | DestroyedMsg;
+export type WorkerToMain = ReadyMsg | ProcessedMsg | ImageResultMsg | ErrorMsg | DestroyedMsg | TrackStateMsg;
 
-const MAIN_TYPES = new Set(['init', 'frame', 'config', 'roi', 'pause', 'resume', 'decodeImage', 'destroy']);
-const WORKER_TYPES = new Set(['ready', 'processed', 'imageResult', 'error', 'destroyed']);
+const MAIN_TYPES = new Set(['init', 'frame', 'track', 'trackStop', 'config', 'roi', 'pause', 'resume', 'decodeImage', 'destroy']);
+const WORKER_TYPES = new Set(['ready', 'processed', 'imageResult', 'error', 'destroyed', 'trackState']);
 
 export function isMainToWorker(m: unknown): m is MainToWorker {
   return typeof m === 'object' && m !== null && MAIN_TYPES.has((m as { type?: unknown }).type as string);

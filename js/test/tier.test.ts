@@ -11,7 +11,10 @@ describe('tier', () => {
     expect(classifyTier(60, 8)).toBe('low');
     expect(classifyTier(30, 8)).toBe('mid');
     expect(classifyTier(8, 8)).toBe('high');
-    expect(classifyTier(8, 4)).toBe('low'); // <= 4 cores
+    // <= 4 cores is low only when the bench is not fast: WebKit reports 4 cores on a 6-core iPhone.
+    expect(classifyTier(8, 4)).toBe('high');
+    expect(classifyTier(30, 4)).toBe('low');
+    expect(classifyTier(19.9, 2)).toBe('high');
     expect(classifyTier(NaN, 8)).toBe('low');
     expect(classifyTier(12.6, 8)).toBe('high'); // desktop i7 se_bench_tier;
     expect(classifyTier(45, 8)).toBe('mid');
@@ -36,12 +39,13 @@ describe('tier', () => {
     b.setup();
     expect(b.iterate()).toBe(b.iterate());
   });
-  it('ignores tiers cached by the wave-1 JS placeholder bench (key v1)', () => {
+  it('ignores tiers cached under older keys (v1 JS bench, v2 core rule)', () => {
     const s = mem();
     s.m.set('wse.tier.v1', JSON.stringify({ tier: 'high', benchMs: 5, ua: 'UA1', at: 1000 }));
+    s.m.set('wse.tier.v2', JSON.stringify({ tier: 'low', benchMs: 8, ua: 'UA1', at: 1000 }));
     expect(readCachedTier(s, 'UA1', 1e9, 2000)).toBeNull();
     writeCachedTier(s, { tier: 'low', benchMs: 40, ua: 'UA1', at: 1000 });
-    expect(s.m.has('wse.tier.v2')).toBe(true);
+    expect(s.m.has('wse.tier.v3')).toBe(true);
     expect(readCachedTier(s, 'UA1', 1e9, 2000)?.tier).toBe('low');
   });
   it('cache is keyed by UA and expires', () => {
@@ -50,7 +54,7 @@ describe('tier', () => {
     expect(readCachedTier(s, 'UA1', 1e9, 2000)?.tier).toBe('mid');
     expect(readCachedTier(s, 'UA2', 1e9, 2000)).toBeNull();
     expect(readCachedTier(s, 'UA1', 500, 2000)).toBeNull();
-    s.m.set('wse.tier.v2', '{bad');
+    s.m.set('wse.tier.v3', '{bad');
     expect(readCachedTier(s, 'UA1')).toBeNull();
     expect(readCachedTier(undefined, 'UA1')).toBeNull();
   });

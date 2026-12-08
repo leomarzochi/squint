@@ -110,3 +110,30 @@ export function packY(src: Uint8Array, w: number, h: number, stride: number): Ui
   else for (let r = 0; r < h; r++) out.set(src.subarray(r * stride, r * stride + w), r * w);
   return out;
 }
+
+/**
+ * Bilinear Y8 resize (downscale) with 16.16 fixed point. Used when the camera delivers more pixels than the
+ * processing resolution (e.g. 1920x1080 when 1280x720 was asked for): a Y-plane copy plus this resize is
+ * much cheaper than a GPU readback.
+ */
+export function resizeY(src: Uint8Array, sw: number, sh: number, sstride: number, dst: Uint8Array, dw: number, dh: number, dstride = dw): void {
+  const fx = Math.floor((sw << 16) / dw);
+  const fy = Math.floor((sh << 16) / dh);
+  for (let y = 0; y < dh; y++) {
+    const syf = Math.max(0, ((y * fy + (fy >> 1)) >> 0) - 32768);
+    const sy = Math.min(sh - 1, syf >>> 16);
+    const sy1 = Math.min(sh - 1, sy + 1);
+    const wy = (syf >>> 8) & 0xff;
+    const r0 = sy * sstride, r1 = sy1 * sstride;
+    let d = y * dstride;
+    for (let x = 0; x < dw; x++) {
+      const sxf = Math.max(0, x * fx + (fx >> 1) - 32768);
+      const sx = Math.min(sw - 1, sxf >>> 16);
+      const sx1 = Math.min(sw - 1, sx + 1);
+      const wx = (sxf >>> 8) & 0xff;
+      const top = src[r0 + sx]! * (256 - wx) + src[r0 + sx1]! * wx;
+      const bot = src[r1 + sx]! * (256 - wx) + src[r1 + sx1]! * wx;
+      dst[d++] = (top * (256 - wy) + bot * wy + 32768) >> 16;
+    }
+  }
+}

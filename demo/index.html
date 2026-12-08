@@ -30,6 +30,9 @@
       #results { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
       #results li { border-bottom: 1px solid var(--line); padding: 6px 0; word-break: break-all; }
       #results small { color: var(--muted); display: block; }
+      #hud { position: absolute; left: 6px; top: 6px; z-index: 2; pointer-events: none; font: 11px/1.35 var(--mono); white-space: pre;
+             color: #fff; background: rgba(0,0,0,.55); padding: 4px 6px; border-radius: 4px; }
+      #hud:empty { display: none; }
       #telemetry { font: 12px/1.5 var(--mono); white-space: pre; overflow-x: auto; margin: 0; }
       .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
       .row input[type="text"] { flex: 1 1 140px; min-width: 0; }
@@ -59,7 +62,7 @@
     </header>
     <main>
       <div>
-        <div id="stage"><video id="video" muted playsinline></video><canvas id="overlay"></canvas></div>
+        <div id="stage"><video id="video" muted playsinline></video><canvas id="overlay"></canvas><div id="hud"></div></div>
         <div id="caps" style="color: var(--muted); font-size: 12px; margin-top: 6px"></div>
       </div>
       <aside>

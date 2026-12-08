@@ -10,7 +10,8 @@ export interface TierThresholds {
   lowAboveMs: number;
   /** bench ms below this → high (between = mid) */
   highBelowMs: number;
-  /** <= this many cores → low regardless of bench */
+  /** <= this many cores → low, unless the bench is fast (< highBelowMs). WebKit reports 4 cores on every
+   * device with fewer than 8 (anti-fingerprinting), so a 6-core iPhone shows 4: the bench must win there. */
   lowMaxCores: number;
 }
 
@@ -37,8 +38,8 @@ export const TIER_PROFILES: Record<Tier, TierProfile> = {
 
 export function classifyTier(benchMs: number, cores: number | undefined, t: TierThresholds = DEFAULT_THRESHOLDS): Tier {
   if (!Number.isFinite(benchMs) || benchMs > t.lowAboveMs) return 'low';
-  if (cores !== undefined && cores > 0 && cores <= t.lowMaxCores) return 'low';
   if (benchMs < t.highBelowMs) return 'high';
+  if (cores !== undefined && cores > 0 && cores <= t.lowMaxCores) return 'low';
   return 'mid';
 }
 
@@ -158,7 +159,8 @@ export interface StorageLike {
 }
 
 // v2: the engine's se_bench_tier (ABI 2) replaced the JS placeholder, so cached v1 tiers are re-benched.
-const CACHE_KEY = 'wse.tier.v2';
+// v3: a fast bench now beats the core-count rule (iPhones report 4 cores and were cached as 'low').
+const CACHE_KEY = 'wse.tier.v3';
 
 export interface CachedTier { tier: Tier; benchMs: number; ua: string; at: number }
 

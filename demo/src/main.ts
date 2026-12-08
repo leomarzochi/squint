@@ -1,5 +1,5 @@
 // P1.6 demo: live scanning with backend switch, overlay, telemetry, torch and record mode.
-import { createScanner, detectCapabilities, drawQuads, type BackendKind, type Scanner, type ScanResult, type Telemetry } from "web-scan-engine";
+import { createScanner, detectCapabilities, drawQuads, type BackendKind, type FramePath, type Scanner, type ScanResult, type Telemetry } from "web-scan-engine";
 import { ClipWriter } from "web-scan-engine/clip";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -8,6 +8,9 @@ const overlay = $<HTMLCanvasElement>("overlay");
 const statusEl = $<HTMLSpanElement>("status");
 const resultsEl = $<HTMLUListElement>("results");
 const telEl = $<HTMLPreElement>("telemetry");
+const hudEl = $<HTMLDivElement>("hud");
+// ?path=worker-mstp|mstp|videoframe|webgl|bitmap forces the frame path (A/B on a phone); default auto.
+const forcedPath = new URLSearchParams(location.search).get("path") as FramePath | null;
 const torchBtn = $<HTMLButtonElement>("torch");
 const recBtn = $<HTMLButtonElement>("rec");
 const recInfo = $<HTMLSpanElement>("recInfo");
@@ -25,10 +28,23 @@ function setStatus(msg: string, err = false): void {
 const fmt = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : "-");
 
 function renderTelemetry(t: Telemetry): void {
-  if (!$<HTMLInputElement>("debug").checked) return;
+  if (!$<HTMLInputElement>("debug").checked) { hudEl.textContent = ""; return; }
   const s = t.stageMs;
   const info = scanner?.info;
+  const a = t.acquireMs;
+  const ps = t.processSize ? ` → ${t.processSize.w}x${t.processSize.h}` : "";
+  // Compact perf HUD over the video, made for screenshots.
+  hudEl.textContent = [
+    `${t.framePath ?? "?"} (${t.ingestPath ?? "?"})  ${t.variant}  tier ${t.tier}`,
+    `${t.frameWidth}x${t.frameHeight}${ps}  ${fmt(t.fps, 0)} fps  drop ${t.droppedFrames}`,
+    `acquire main ${fmt(a?.main ?? NaN)}  worker ${fmt(a?.worker ?? NaN)} ms`,
+    `engine ${fmt(t.engineMs ?? NaN)} ms  latency ${fmt(t.latencyMs ?? NaN, 0)} ms`,
+    `${t.duty ?? "?"} @ ${t.rateFps ? t.rateFps + " fps cap" : "uncapped"}  throttled ${t.throttledFrames ?? 0}${t.paused ? "  PAUSED" : ""}`,
+    `TTFR ${t.ttfrMs != null ? fmt(t.ttfrMs, 0) + " ms" : "-"}  coi ${self.crossOriginIsolated}`,
+  ].join("\n");
   telEl.textContent = [
+    `path     ${t.framePath ?? "?"}   acquire main ${fmt(a?.main ?? NaN, 2)} ms  worker ${fmt(a?.worker ?? NaN, 2)} ms   engine ${fmt(t.engineMs ?? NaN)} ms`,
+    `ttfr     ${t.ttfrMs != null ? fmt(t.ttfrMs, 0) + " ms" : "-"}   latency ${fmt(t.latencyMs ?? NaN, 0)} ms`,
     `backend  ${t.backend ?? "?"}   variant ${t.variant}   tier ${t.tier}`,
     `frame    ${t.frameWidth}x${t.frameHeight}  path ${t.ingestPath ?? "?"}  src ${info?.frameSource ?? "?"}`,
     `fps      ${fmt(t.fps, 0)}   dropped ${t.droppedFrames}`,
@@ -128,6 +144,7 @@ async function start(): Promise<void> {
     s.on("result", addResult);
     s.on("telemetry", renderTelemetry);
     s.on("error", (e) => setStatus(`${e.code}: ${e.message}`, !e.recoverable));
+    s.on("power", (p) => { if (p.state !== "running") hudEl.textContent = `${p.state} (${p.reason})`; });
     s.on("torch", (t) => {
       torchOn = t.on;
       torchBtn.disabled = !t.supported;
@@ -141,8 +158,8 @@ async function start(): Promise<void> {
       recInfo.textContent = `REC ${recorder.w.frameCount} frames · ${(recorder.w.bytes / 1e6).toFixed(0)} MB · ${(el / 1000).toFixed(1)} s`;
       if (el >= recorder.maxMs) stopRecording();
     });
-    await s.attach(video);
-    setStatus(`${s.info.backend} · ${s.info.variant} (${s.info.variantReason}) · tier ${s.info.tier} · ${s.camera.deviceLabel}`);
+    await s.attach(video, forcedPath ? { frameSource: forcedPath } : {});
+    setStatus(`${s.info.backend} · ${s.info.variant} (${s.info.variantReason}) · tier ${s.info.tier} · ${s.info.frameSource} · ${s.camera.deviceLabel}`);
     $<HTMLButtonElement>("stop").disabled = false;
     recBtn.disabled = false;
   } catch (e) {
@@ -159,6 +176,7 @@ async function stop(): Promise<void> {
   const s = scanner;
   scanner = null;
   await s?.destroy();
+  hudEl.textContent = "";
   $<HTMLButtonElement>("stop").disabled = true;
   torchBtn.disabled = true;
   recBtn.disabled = true;

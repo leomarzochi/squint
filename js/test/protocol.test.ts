@@ -91,7 +91,7 @@ describe('worker runtime', () => {
     deliver({ type: 'frame', id: 8, ts: 124, w: 4, h: 4, frame: new Uint8Array(16).buffer });
     await rt.idle();
     const p2 = sent[2]!.msg;
-    expect(p2).toEqual({ type: 'processed', id: 8 });
+    expect(p2).toEqual({ type: 'processed', id: 8, ts: 124 });
   });
 
   it('JS tier bench when the engine has none; forced tier skips bench', async () => {
@@ -114,7 +114,7 @@ describe('worker runtime', () => {
     const frame = Object.assign(new ArrayBuffer(16), {});
     deliver({ type: 'frame', id: 1, ts: 0, w: 4, h: 4, frame });
     await rt.idle();
-    expect(sent[0]!.msg).toEqual({ type: 'processed', id: 1, skipped: true });
+    expect(sent[0]!.msg).toEqual({ type: 'processed', id: 1, ts: 0, skipped: true });
     deliver({ ...init, tier: 'low' });
     await rt.idle();
     deliver({ type: 'pause' });

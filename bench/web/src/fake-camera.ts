@@ -20,13 +20,28 @@ export interface FakeCamera {
 
 type CanvasTrack = MediaStreamTrack & { requestFrame?: () => void };
 
-export function createClipCamera(clip: ClipData, opts: { speed?: number; holdLastMs?: number } = {}): FakeCamera {
+/**
+ * `scale` > 1 upscales every clip frame (bilinear, on the canvas) so the stream has phone-camera
+ * resolution, e.g. 3 turns 640x360 clips into 1920x1080. Frame acquisition cost scales with the stream
+ * size, so the frame-path benchmarks use it; decoding sees a softer but equivalent image.
+ */
+export function createClipCamera(clip: ClipData, opts: { speed?: number; holdLastMs?: number; scale?: number } = {}): FakeCamera {
   const { width: w, height: h, frameCount, timestampsMs } = clip.header;
   const speed = opts.speed ?? 1;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const scale = Math.max(1, opts.scale ?? 1);
+  const src = document.createElement("canvas");
+  src.width = w;
+  src.height = h;
+  const ctx = src.getContext("2d", { alpha: false })!;
+  let canvas = src;
+  let out: CanvasRenderingContext2D | null = null;
+  if (scale > 1) {
+    canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    out = canvas.getContext("2d", { alpha: false })!;
+    out.imageSmoothingEnabled = true;
+  }
   const img = ctx.createImageData(w, h);
   const u32 = new Uint32Array(img.data.buffer);
   const stream = canvas.captureStream(0);
@@ -43,6 +58,7 @@ export function createClipCamera(clip: ClipData, opts: { speed?: number; holdLas
       u32[k] = (0xff000000 | (v << 16) | (v << 8) | v) >>> 0;
     }
     ctx.putImageData(img, 0, 0);
+    if (out) out.drawImage(src, 0, 0, canvas.width, canvas.height);
     track.requestFrame?.();
     cam.drawTimes[i] = performance.now();
   };

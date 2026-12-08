@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { transform } from "esbuild";
 import { defineConfig } from "vitest/config";
 
 const src = (p: string) => resolve(__dirname, "src", p);
@@ -6,6 +7,15 @@ const src = (p: string) => resolve(__dirname, "src", p);
 // Library build: ESM only, no runtime dependencies. The worker is its own entry (dist/worker.js)
 // and is loaded by createScanner() via new URL("./worker.js", import.meta.url).
 export default defineConfig({
+  // Vite does not whitespace-minify ES-format libraries; do it per chunk so the wrapper stays < 30 KB gz.
+  plugins: [{
+    name: "minify-es-lib",
+    apply: "build",
+    async renderChunk(code) {
+      const r = await transform(code, { minify: true, format: "esm", target: "es2020", sourcemap: true });
+      return { code: r.code, map: r.map };
+    },
+  }],
   build: {
     target: "es2020",
     sourcemap: true,

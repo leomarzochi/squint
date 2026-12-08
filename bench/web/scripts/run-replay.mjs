@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,14 @@ const outFile = resolve(opt("out", join(root, `results/replay-${new Date().toISO
 const timeout = Number(opt("timeout", 60000));
 const speed = Number(opt("speed", 1));
 const variant = opt("variant", "auto");
+// Frame path forced via attach({ frameSource }) (auto = the scanner's own choice).
+const framePath = opt("path", "auto");
+// Upscale the clips in the fake camera (3 = 1920x1080 from the 640x360 clips): realistic acquire cost.
+const scale = Number(opt("scale", 1));
+const tier = opt("tier", "mid");
+const res = opt("res", "720");
+const power = opt("power", "off"); // off = uncapped; default = the scanner's shipped rate cap + idle cycle
+const browserName = opt("browser", "chrome");
 
 if (!existsSync(clipsDir)) {
   console.error(`clips dir not found: ${clipsDir} (run: npm run gen-clips)`);
@@ -49,10 +57,17 @@ const server = await createServer({
 await server.listen();
 const base = server.resolvedUrls.local[0];
 
-const launch = { headless: !flag("headed"), args: ["--autoplay-policy=no-user-gesture-required"] };
-if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
-else if (opt("browser", "chrome") === "chrome") launch.channel = "chrome";
-const browser = await chromium.launch(launch);
+const isChromium = browserName === "chrome" || browserName === "chromium";
+const launch = { headless: !flag("headed") };
+if (isChromium) launch.args = ["--autoplay-policy=no-user-gesture-required"];
+if (process.env.CHROME_PATH && isChromium) launch.executablePath = process.env.CHROME_PATH;
+else if (browserName === "chrome") launch.channel = "chrome";
+const browserType = isChromium ? chromium : browserName === "webkit" ? webkit : browserName === "firefox" ? firefox : null;
+if (!browserType) {
+  console.error(`unknown --browser ${browserName} (chrome|chromium|webkit|firefox)`);
+  process.exit(2);
+}
+const browser = await browserType.launch(launch);
 const results = [];
 let failed = false;
 try {
@@ -75,7 +90,7 @@ try {
       const logs = [];
       page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
       page.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`));
-      const url = `${base}replay.html?auto=1&backend=${backend}&variant=${variant}&speed=${speed}&clip=${encodeURIComponent(`/clips/${clip}`)}`;
+      const url = `${base}replay.html?auto=1&backend=${backend}&variant=${variant}&speed=${speed}&path=${framePath}&scale=${scale}&tier=${tier}&res=${res}&power=${power}&clip=${encodeURIComponent(`/clips/${clip}`)}`;
       let r;
       try {
         await page.goto(url);
@@ -92,7 +107,9 @@ try {
         `${backend.padEnd(6)} ${clip.padEnd(34)} ${r.read ? "READ" : "miss"}  ` +
           `f2fr=${String(r.framesToFirstRead ?? "-").padStart(3)}  ttfr=${r.timeToFirstReadMs != null ? r.timeToFirstReadMs.toFixed(0).padStart(5) + "ms" : "    -  "}  ` +
           `proc=${String(r.framesProcessed ?? 0).padStart(3)}/${r.frameCount ?? "?"}  drop=${r.framesDropped ?? "-"}  ` +
-          `med=${Number.isFinite(med) ? med.toFixed(1) : "-"}ms  wrong=${r.wrongReads ?? "-"}${r.error ? "  ERR " + r.error : ""}`,
+          `med=${Number.isFinite(med) ? med.toFixed(1) : "-"}ms  wrong=${r.wrongReads ?? "-"}` +
+          (r.timing ? `  path=${r.timing.framePath}  acqMain=${r.timing.acquireMainMs.toFixed(1)}  acqWorker=${r.timing.acquireWorkerMs.toFixed(1)}  engine=${r.timing.engineMs.toFixed(1)}  fps=${r.timing.fps.toFixed(1)}` : `  ingest=${(r.stageMs?.ingest?.median ?? NaN).toFixed(1)}`) +
+          `${r.error ? "  ERR " + r.error : ""}`,
       );
       if (!r.ok || (flag("require-read") && r.expected?.length && !r.read)) failed = true;
       await page.close();
@@ -103,6 +120,6 @@ try {
   await server.close();
 }
 mkdirSync(dirname(outFile), { recursive: true });
-writeFileSync(outFile, JSON.stringify({ createdAt: new Date().toISOString(), clipsDir, backends, variant, speed, results }, null, 2));
+writeFileSync(outFile, JSON.stringify({ createdAt: new Date().toISOString(), browser: browserName, framePath, scale, tier, res, power, clipsDir, backends, variant, speed, results }, null, 2));
 console.log(`\nwrote ${outFile}`);
 process.exit(failed ? 1 : 0);

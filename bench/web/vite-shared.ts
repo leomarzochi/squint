@@ -10,8 +10,21 @@ export const ENGINE_DIR = join(REPO_ROOT, "dist/engine");
 type Res = { setHeader: (k: string, v: string) => void; statusCode: number; end: (b?: string) => void };
 type Req = { url?: string };
 
-const crossOriginIsolation = (_req: unknown, res: { setHeader: (k: string, v: string) => void }, next: () => void) => {
-  res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+// WebKit (Safari, and every iOS browser) supports only COEP require-corp: with "credentialless" it is not
+// cross-origin isolated, so the scanner falls back to simd-st (seen on the iPhone 17 Pro Max clips).
+// SE_WEBKIT_COEP=1 sends require-corp to WebKit user agents so simd-mt can run there (all our subresources are
+// same-origin). It is opt-in: in Playwright's WebKit, getUserMedia never settles on an isolated page, and this
+// is not yet verified on a real iPhone (status/S.md).
+export function coepFor(userAgent: string | undefined, webkitRequireCorp = process.env.SE_WEBKIT_COEP === "1"): string {
+  const ua = userAgent ?? "";
+  const webkit = (/AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua)) || /\b(CriOS|FxiOS|EdgiOS)\//.test(ua);
+  return webkit && webkitRequireCorp ? "require-corp" : "credentialless";
+}
+
+const crossOriginIsolation = (req: unknown, res: { setHeader: (k: string, v: string) => void }, next: () => void) => {
+  const ua = (req as { headers?: Record<string, string | undefined> }).headers?.["user-agent"];
+  res.setHeader("Cross-Origin-Embedder-Policy", coepFor(ua));
+  res.setHeader("Vary", "User-Agent");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   next();
 };

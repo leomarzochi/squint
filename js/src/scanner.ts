@@ -1,15 +1,17 @@
 // P1.5 Scanner API (docs/08). The main thread does camera control, frame hand-off and events only.
 import { CameraController, FocusKicker, LowLightController } from './camera.js';
 import { chooseVariant, detectCapabilities } from './caps.js';
+import { currentFramePathEnv, processingSize, selectFramePaths } from './frame-path.js';
 import { FrameSource, type FrameSourceMode } from './frame-source.js';
 import {
   isWorkerToMain, PROTOCOL_VERSION, type EngineConfig, type MainToWorker, type ReadyMsg,
-  type WireResult, type WorkerTelemetry, type WorkerToMain,
+  type WireResult, type WorkerCaps, type WorkerTelemetry, type WorkerToMain,
 } from './protocol.js';
+import { DEFAULT_IDLE_AFTER_MS, DEFAULT_IDLE_FPS, defaultMaxFps } from './scheduler.js';
 import { readCachedTier, safeLocalStorage, writeCachedTier } from './tier.js';
 import {
   ScanError, V1_SYMBOLOGIES,
-  type Capabilities, type EchoFrame, type Point, type Rect, type ScannerConfig, type ScanResult,
+  type Capabilities, type EchoFrame, type FramePath, type Point, type PowerReason, type PowerState, type Rect, type ScannerConfig, type ScanResult,
   type Telemetry, type Tier, type TorchState, type V1Symbology, type Variant,
 } from './types.js';
 
@@ -20,14 +22,16 @@ export interface ScannerEvents {
   torch: TorchState;
   /** debug.echoFrames: a copy of each processed Y plane (record mode). */
   echo: EchoFrame;
+  /** Processing paused / camera suspended (page hidden, idle timeout, app pause) and back. */
+  power: PowerState;
 }
 
 export interface AttachOptions {
   deviceId?: string;
   /** Use this stream instead of opening the camera (harness / custom sources). */
   stream?: MediaStream;
-  /** Force the frame path. Default: MSTP when available. */
-  frameSource?: FrameSourceMode;
+  /** Force the frame path ('auto' or undefined = best available; see FramePath). Falls back if it fails. */
+  frameSource?: FrameSourceMode | 'auto';
 }
 
 export interface Scanner {
@@ -70,6 +74,12 @@ export function resolveEngineConfig(c: ScannerConfig, tier: Tier = 'low'): Engin
     minLength: { ...(c.minLength ?? {}) },
     duplicateCooldownMs: c.duplicateCooldownMs ?? 1500,
     debug: { ...(c.debug ?? {}) },
+    rate: {
+      maxFps: c.power?.maxFps ?? defaultMaxFps(),
+      idleFps: c.power?.idleFps ?? DEFAULT_IDLE_FPS,
+      idleAfterMs: c.power?.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS,
+    },
+    resolution: c.resolution ?? 720,
   };
 }
 
@@ -138,6 +148,29 @@ class ScannerImpl implements Scanner {
   private ownsVideo = false;
   private torchOn = false;
   private torchSuggested = false;
+  private workerCaps: WorkerCaps | undefined;
+  private paths: FramePath[] = [];
+  private pathIdx = -1;
+  private framePath: FramePath | null = null;
+  private trackWait: ((ok: boolean, err?: string) => void) | null = null;
+  private attachStartedAt = NaN;
+  private ttfrMs: number | null = null;
+  private latency = { sum: 0, n: 0 };
+  private workerDropped = 0;
+  private switching = false;
+  /** Bumped on every detach: async path negotiation from an older attach() gives up. */
+  private attachGen = 0;
+  private workerThrottled = 0;
+  // ---- power (docs/03 "Power") ----
+  private attachOpts: AttachOptions = {};
+  private userPaused = false;
+  private hidden = false;
+  private pausedNow = false;
+  private suspended: PowerReason | null = null;
+  private restoring: Promise<void> | null = null;
+  private hiddenTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastInteraction = 0;
+  private unlisten: (() => void) | null = null;
 
   constructor(cfg: ScannerConfig, caps: Capabilities, variant: Variant, variantReason: string, wasmUrl: string) {
     this.cfg = cfg;
@@ -202,6 +235,7 @@ class ScannerImpl implements Scanner {
       if (!forced && !cached && r.benchMs >= 0) writeCachedTier(safeLocalStorage(), { tier: r.tier, benchMs: r.benchMs, ua, at: Date.now() });
       this.engineCfg = { ...this.engineCfg, tier: r.tier };
       this.engineConfirms = r.engineConfirms === true;
+      this.workerCaps = r.workerCaps;
       this.kicker.lowSharpness = r.backend === 'se' && r.engineConfirms ? FocusKicker.ENGINE_LOW_SHARPNESS : FocusKicker.JS_LOW_SHARPNESS;
     } finally {
       clearTimeout(timeout);
@@ -217,13 +251,18 @@ class ScannerImpl implements Scanner {
         this.ready?.resolve(m);
         return;
       case 'processed': {
-        this.source?.onProcessed(m.id);
-        const ts = this.frameTs.get(m.id) ?? performance.now();
+        this.source?.onProcessed(m.id, m.holdMs ?? 0);
+        const ts = this.frameTs.get(m.id) ?? m.ts ?? performance.now();
         this.frameTs.delete(m.id);
         if (!m.skipped) {
           const now = performance.now();
           this.processedTimes.push(now);
           while (this.processedTimes.length && now - this.processedTimes[0]! > 1000) this.processedTimes.shift();
+          this.latency.sum += now - ts;
+          this.latency.n++;
+        }
+        if (m.results?.length && this.ttfrMs === null && Number.isFinite(this.attachStartedAt)) {
+          this.ttfrMs = performance.now() - this.attachStartedAt;
         }
         if (m.results) {
           for (const r of m.results) {
@@ -253,13 +292,18 @@ class ScannerImpl implements Scanner {
         return;
       case 'destroyed':
         return;
+      case 'trackState':
+        this.trackWait?.(m.ok, m.error);
+        return;
     }
   }
 
   private onTelemetry(w: WorkerTelemetry): void {
+    this.workerDropped = w.workerDropped ?? this.workerDropped;
+    this.workerThrottled = w.workerThrottled ?? this.workerThrottled;
     const t: Telemetry = {
       fps: this.processedTimes.length,
-      droppedFrames: this.source?.dropped ?? 0,
+      droppedFrames: this.droppedTotal(),
       tier: w.tier,
       variant: w.variant,
       stageMs: w.stageMs,
@@ -276,9 +320,24 @@ class ScannerImpl implements Scanner {
     if (w.candidates !== undefined) t.candidates = w.candidates;
     if (w.candidateCenter !== undefined) t.candidateCenter = w.candidateCenter;
     if (w.engine) t.engine = w.engine;
+    if (this.framePath) t.framePath = this.framePath;
+    if (w.timing) {
+      t.acquireMs = { main: w.timing.acquireMainMs, worker: w.timing.acquireWorkerMs };
+      t.engineMs = w.timing.engineMs;
+    }
+    if (w.processSize) t.processSize = w.processSize;
+    if (this.latency.n) t.latencyMs = this.latency.sum / this.latency.n;
+    this.latency = { sum: 0, n: 0 };
+    t.ttfrMs = this.ttfrMs;
+    if (w.duty) t.duty = w.duty;
+    if (w.rateFps !== undefined) t.rateFps = w.rateFps;
+    t.throttledFrames = (this.source?.throttled ?? 0) + this.workerThrottled;
+    t.paused = this.pausedNow;
     this.lastTel = { t, at: performance.now() };
     this.emit('telemetry', t);
   }
+
+  private droppedTotal(): number { return (this.source?.dropped ?? 0) + this.workerDropped; }
 
   private onCrash(message: string): void {
     if (this.destroyed || this.dead) return;
@@ -288,6 +347,7 @@ class ScannerImpl implements Scanner {
     }
     this.worker?.terminate();
     this.worker = null;
+    this.trackWait?.(false, 'worker crashed');
     this.source?.reset();
     this.frameTs.clear();
     for (const cb of this.imageReqs.values()) cb([], 'worker crashed');
@@ -300,7 +360,11 @@ class ScannerImpl implements Scanner {
     }
     this.restarts++;
     this.emit('error', new ScanError('worker-crashed', `worker crashed, restarting: ${message}`, true));
-    this.boot().catch((e: unknown) => {
+    this.workerDropped = 0;
+    this.boot().then(() => {
+      // The transferred track died with the worker: hand a new clone to the new worker.
+      if (this.framePath === 'worker-mstp') void this.startPaths(this.pathIdx, this.attachGen);
+    }).catch((e: unknown) => {
       this.dead = true;
       this.source?.stop();
       this.emit('error', e instanceof ScanError ? e : new ScanError('worker-crashed', String(e)));
@@ -310,6 +374,7 @@ class ScannerImpl implements Scanner {
   async attach(target: HTMLVideoElement | HTMLElement, opts: AttachOptions = {}): Promise<void> {
     if (this.destroyed) throw new ScanError('invalid-config', 'scanner destroyed');
     this.detachSource();
+    this.attachStartedAt = performance.now();
     let video: HTMLVideoElement;
     if (target instanceof HTMLVideoElement) {
       video = target;
@@ -326,25 +391,15 @@ class ScannerImpl implements Scanner {
     this.video = video;
 
     if (opts.stream) await this.camera.useStream(opts.stream);
-    else await this.camera.start({ tier: this.info.tier, ...(opts.deviceId ? { deviceId: opts.deviceId } : {}) });
-    const stream = this.camera.stream!;
-    video.srcObject = stream;
-    // play() can hang until the first frame (or reject under autoplay policies); frames still flow for MSTP.
-    await Promise.race([video.play().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+    else await this.startCamera(opts.deviceId);
+    this.attachOpts = opts;
+    this.suspended = null;
+    await this.playVideo();
+    this.listenPower();
 
-    const track = this.camera.track!;
-    const mode: FrameSourceMode = opts.frameSource ?? (FrameSource.supportsMstp() ? 'mstp' : 'rvfc');
-    this.info = { ...this.info, frameSource: mode };
-    this.source = new FrameSource({
-      track, video, mode,
-      send: (f) => {
-        if (!this.worker) throw new Error('no worker');
-        this.frameTs.set(f.id, f.ts);
-        if (this.frameTs.size > 32) this.frameTs.delete(this.frameTs.keys().next().value as number);
-        this.post({ type: 'frame', id: f.id, ts: f.ts, w: f.w, h: f.h, frame: f.frame }, [f.frame as Transferable]);
-      },
-    });
-    this.source.start();
+    this.ttfrMs = null;
+    this.paths = selectFramePaths(currentFramePathEnv(this.workerCaps), opts.frameSource);
+    await this.startPaths(0, this.attachGen);
 
     this.lowLight = new LowLightController({
       torchMode: this.cfg.torch ?? 'manual',
@@ -356,6 +411,174 @@ class ScannerImpl implements Scanner {
     this.loopTimer = setInterval(() => void this.controlTick(), 500);
   }
 
+  private async startCamera(deviceId?: string): Promise<void> {
+    await this.camera.start({ tier: this.info.tier, resolution: this.cfg.resolution ?? 720, ...(deviceId ? { deviceId } : {}) });
+  }
+
+  private async playVideo(): Promise<void> {
+    const video = this.video!;
+    video.srcObject = this.camera.stream!;
+    // play() can hang until the first frame (or reject under autoplay policies); frames still flow for MSTP.
+    await Promise.race([video.play().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  }
+
+  // ---- power: page visibility, idle auto-stop, pause state ----
+  private listenPower(): void {
+    if (this.unlisten || typeof document === 'undefined') return;
+    const onVis = () => this.setHidden(document.visibilityState === 'hidden');
+    const onHide = () => this.setHidden(true);
+    const onShow = () => this.setHidden(document.visibilityState === 'hidden');
+    const onInput = () => {
+      this.lastInteraction = performance.now();
+      if (this.suspended === 'idle-timeout' && !this.userPaused) void this.restore();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    globalThis.addEventListener?.('pagehide', onHide);
+    globalThis.addEventListener?.('pageshow', onShow);
+    const inputs = ['pointerdown', 'keydown', 'touchstart'] as const;
+    for (const ev of inputs) document.addEventListener(ev, onInput, { passive: true });
+    this.lastInteraction = performance.now();
+    this.unlisten = () => {
+      document.removeEventListener('visibilitychange', onVis);
+      globalThis.removeEventListener?.('pagehide', onHide);
+      globalThis.removeEventListener?.('pageshow', onShow);
+      for (const ev of inputs) document.removeEventListener(ev, onInput);
+    };
+    if (document.visibilityState === 'hidden') this.setHidden(true);
+  }
+
+  private setHidden(h: boolean): void {
+    if (h === this.hidden) return;
+    this.hidden = h;
+    if (this.hiddenTimer) { clearTimeout(this.hiddenTimer); this.hiddenTimer = null; }
+    if (h) {
+      this.applyPause();
+      this.hiddenTimer = setTimeout(() => { this.hiddenTimer = null; if (this.hidden) this.suspend('hidden'); }, this.cfg.power?.hiddenGraceMs ?? 2000);
+    } else {
+      if (this.suspended === 'hidden') void this.restore();
+      this.applyPause();
+    }
+  }
+
+  /** Processing pauses while the app paused it or the page is hidden. */
+  private applyPause(): void {
+    const want = this.userPaused || this.hidden;
+    if (want !== this.pausedNow) {
+      this.pausedNow = want;
+      if (want) { this.source?.pause(); this.post({ type: 'pause' }); } else { this.source?.resume(); this.post({ type: 'resume' }); }
+    }
+    this.emitPower();
+  }
+
+  private emitPower(): void {
+    const reason: PowerReason | null = this.suspended ?? (this.userPaused ? 'user' : this.hidden ? 'hidden' : null);
+    this.emit('power', { state: this.suspended ? 'suspended' : this.pausedNow ? 'paused' : 'running', reason });
+  }
+
+  /** Stop frames and the camera (an app-provided stream is only paused, never stopped). */
+  private suspend(reason: PowerReason): void {
+    if (this.suspended || this.destroyed || !this.video) return;
+    this.suspended = reason;
+    this.stopFrames();
+    if (!this.attachOpts.stream) this.camera.stop();
+    this.emitPower();
+  }
+
+  /** Reopen the camera and the frame path after suspend(). */
+  private restore(): Promise<void> {
+    if (!this.suspended || this.destroyed) return Promise.resolve();
+    if (this.restoring) return this.restoring;
+    this.restoring = (async () => {
+      try {
+        if (!this.attachOpts.stream) {
+          await this.startCamera(this.attachOpts.deviceId);
+          await this.playVideo();
+        }
+        this.suspended = null;
+        this.lastInteraction = performance.now();
+        this.paths = selectFramePaths(currentFramePathEnv(this.workerCaps), this.attachOpts.frameSource);
+        await this.startPaths(0, this.attachGen);
+      } catch (e) {
+        this.emit('error', e instanceof ScanError ? e : new ScanError('camera-in-use', String(e), true));
+      } finally {
+        this.restoring = null;
+        this.emitPower();
+      }
+    })();
+    return this.restoring;
+  }
+
+  /** Tries this.paths from index `from` until one starts. 'bitmap' (last) always starts. */
+  private async startPaths(from: number, gen: number): Promise<void> {
+    for (let i = from; i < this.paths.length; i++) {
+      if (gen !== this.attachGen || this.destroyed) return;
+      const p = this.paths[i]!;
+      if (await this.startPath(p, gen)) {
+        this.pathIdx = i;
+        this.framePath = p;
+        this.info = { ...this.info, frameSource: p };
+        if (this.pausedNow) this.source?.pause();
+        return;
+      }
+      console.info('[web-scan-engine]', `frame path '${p}' unavailable, falling back`);
+    }
+  }
+
+  private async startPath(p: FramePath, gen: number): Promise<boolean> {
+    const track = this.camera.track;
+    const video = this.video;
+    if (!track || !video) return false;
+    if (p === 'worker-mstp') {
+      if (!this.worker) return false;
+      // Transfer a clone: the original keeps feeding the <video> preview and camera controls.
+      const clone = track.clone();
+      const okP = new Promise<{ ok: boolean; err?: string }>((resolve) => {
+        const t = setTimeout(() => resolve({ ok: false, err: 'no frame within 2.5 s' }), 2500);
+        this.trackWait = (ok, err) => { clearTimeout(t); resolve(err === undefined ? { ok } : { ok, err }); };
+      });
+      try {
+        this.worker.postMessage({ type: 'track', track: clone, timeOrigin: performance.timeOrigin } satisfies MainToWorker, [clone as unknown as Transferable]);
+      } catch {
+        this.trackWait = null;
+        clone.stop(); // DataCloneError: tracks are not transferable here (Chrome)
+        return false;
+      }
+      const r = await okP;
+      this.trackWait = null;
+      if (!r.ok || gen !== this.attachGen) {
+        this.post({ type: 'trackStop' });
+        return false;
+      }
+      return true;
+    }
+    const src = new FrameSource({
+      track, video, mode: p,
+      targetSize: (w, h) => processingSize(w, h, this.cfg.resolution ?? 720),
+      send: (f) => {
+        if (!this.worker) throw new Error('no worker');
+        this.frameTs.set(f.id, f.ts);
+        if (this.frameTs.size > 32) this.frameTs.delete(this.frameTs.keys().next().value as number);
+        // w/h = source (video) size: the worker maps results back from the processing size.
+        const vw = video.videoWidth || f.w, vh = video.videoHeight || f.h;
+        const isBmp = !(typeof VideoFrame !== 'undefined' && f.frame instanceof VideoFrame);
+        this.post({ type: 'frame', id: f.id, ts: f.ts, w: isBmp ? vw : f.w, h: isBmp ? vh : f.h, frame: f.frame, acquireMs: f.acquireMs, path: f.path }, [f.frame as Transferable]);
+      },
+      onAcquireError: (e) => {
+        // VideoFrame(video) unsupported for this source: move to the next path (bitmap errors are transient).
+        if (p === 'videoframe' && this.source === src && !this.switching) {
+          console.info('[web-scan-engine]', 'VideoFrame(video) failed, falling back', e);
+          this.switching = true;
+          src.stop();
+          this.source = null;
+          void this.startPaths(this.pathIdx + 1, this.attachGen).finally(() => { this.switching = false; });
+        }
+      },
+    });
+    this.source = src;
+    src.start();
+    return true;
+  }
+
   private emitTorch(): void {
     this.emit('torch', { on: this.torchOn, supported: this.camera.torchSupported, suggested: this.torchSuggested });
   }
@@ -364,9 +587,15 @@ class ScannerImpl implements Scanner {
   private async controlTick(): Promise<void> {
     const lt = this.lastTel;
     const now = performance.now();
+    const autoStop = this.cfg.power?.autoStopMs ?? 0;
+    if (autoStop > 0 && !this.suspended && now - this.lastInteraction > autoStop) {
+      this.suspend('idle-timeout');
+      return;
+    }
+    if (this.suspended) return;
     if (!lt || now - lt.at > 1500 || !this.lowLight) return;
     // Camera delivery rate = processed frames (last 1 s) + frames dropped since the last tick.
-    const dropped = this.source?.dropped ?? 0;
+    const dropped = this.droppedTotal() + (this.source?.throttled ?? 0) + this.workerThrottled;
     const dt = now - this.lastTickAt;
     const dropRate = this.lastTickAt > 0 && dt > 0 ? Math.max(0, dropped - this.lastTickDropped) * 1000 / dt : 0;
     this.lastTickAt = now;
@@ -393,12 +622,15 @@ class ScannerImpl implements Scanner {
   }
 
   pause(): void {
-    this.source?.pause();
-    this.post({ type: 'pause' });
+    this.userPaused = true;
+    this.applyPause();
   }
+  /** Also reopens the camera after a suspend (page hidden, idle auto-stop). */
   resume(): void {
-    this.source?.resume();
-    this.post({ type: 'resume' });
+    this.userPaused = false;
+    this.lastInteraction = performance.now();
+    if (this.suspended && !this.hidden) void this.restore();
+    this.applyPause();
   }
 
   setConfig(partial: Partial<ScannerConfig>): void {
@@ -410,6 +642,7 @@ class ScannerImpl implements Scanner {
     const e = resolveEngineConfig(next, this.info.tier);
     this.engineCfg = e;
     const cfgPartial: Partial<EngineConfig> = { symbologies: e.symbologies, roi: e.roi, minLength: e.minLength, duplicateCooldownMs: e.duplicateCooldownMs, debug: e.debug };
+    if (partial.power) cfgPartial.rate = e.rate!;
     if (partial.tier && partial.tier !== 'auto') {
       cfgPartial.tier = partial.tier;
       cfgPartial.budgetMs = 0;
@@ -463,16 +696,28 @@ class ScannerImpl implements Scanner {
   }
 
   private detachSource(): void {
-    this.source?.stop();
-    this.source = null;
+    this.stopFrames();
     if (this.loopTimer) clearInterval(this.loopTimer);
     this.loopTimer = null;
+  }
+
+  /** Stop the frame path (source or worker track), keep the control loop. */
+  private stopFrames(): void {
+    this.attachGen++;
+    this.source?.stop();
+    this.source = null;
+    this.trackWait?.(false, 'detached');
+    if (this.framePath === 'worker-mstp') this.post({ type: 'trackStop' });
+    this.framePath = null;
   }
 
   async destroy(): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
     this.detachSource();
+    this.unlisten?.();
+    this.unlisten = null;
+    if (this.hiddenTimer) clearTimeout(this.hiddenTimer);
     this.camera.stop();
     if (this.video) {
       this.video.srcObject = null;

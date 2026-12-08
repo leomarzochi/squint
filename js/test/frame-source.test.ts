@@ -29,18 +29,36 @@ function installMstp(n: number) {
 afterEach(() => { vi.unstubAllGlobals(); FakeFrame.open = 0; });
 
 describe('FrameSource (MSTP)', () => {
-  it('keeps 1 frame in flight, drops + closes the rest, never leaks', async () => {
+  it('keeps 1 frame in flight + the newest pending, drops + closes the rest, never leaks', async () => {
     installMstp(10);
     const sent: OutgoingFrame[] = [];
     const src = new FrameSource({ track: {} as MediaStreamTrack, mode: 'mstp', send: (f) => void sent.push(f) });
     src.start();
-    await vi.waitFor(() => expect(src.dropped).toBe(9), { timeout: 2000 });
-    // nobody answered: only the first frame went out
+    await vi.waitFor(() => expect(src.dropped).toBe(8), { timeout: 2000 });
+    // nobody answered: only the first frame went out; frame 10 waits as pending
     expect(sent).toHaveLength(1);
-    expect(src.dropped).toBe(9);
+    expect(sent[0]!.path).toBe('mstp');
     // the worker owns (and will close) the in-flight frame; all dropped ones are closed
+    expect(FakeFrame.open).toBe(2);
+    (sent[0]!.frame as unknown as FakeFrame).close();
+    // the answer sends the pending (newest) frame immediately, without waiting for the camera
+    src.onProcessed(sent[0]!.id);
+    expect(sent).toHaveLength(2);
+    (sent[1]!.frame as unknown as FakeFrame).close();
+    expect(FakeFrame.open).toBe(0);
+    src.stop();
+  });
+
+  it('stop and pause close the pending frame', async () => {
+    installMstp(3);
+    const sent: OutgoingFrame[] = [];
+    const src = new FrameSource({ track: {} as MediaStreamTrack, mode: 'mstp', send: (f) => void sent.push(f) });
+    src.start();
+    await vi.waitFor(() => expect(FakeFrame.open).toBe(2), { timeout: 2000 });
+    src.pause();
     expect(FakeFrame.open).toBe(1);
     (sent[0]!.frame as unknown as FakeFrame).close();
+    src.stop();
     expect(FakeFrame.open).toBe(0);
   });
 

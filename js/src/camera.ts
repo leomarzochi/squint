@@ -5,11 +5,15 @@ import type { StorageLike } from './tier.js';
 
 // ---------- pure helpers (unit-tested) ----------
 
-export function buildVideoConstraints(tier: Tier, deviceId?: string): MediaStreamConstraints {
-  const high = tier === 'high';
+/**
+ * `shortSide` (720 or 1080) overrides the tier's resolution. The scanner passes its `resolution` option
+ * (default 720: 1280x720 on every tier, which is what the engine processes; docs/03 "Power").
+ */
+export function buildVideoConstraints(tier: Tier, deviceId?: string, shortSide?: number): MediaStreamConstraints {
+  const s = shortSide ?? (tier === 'high' ? 1080 : 720);
   const video: MediaTrackConstraints = {
-    width: { ideal: high ? 1920 : 1280 },
-    height: { ideal: high ? 1080 : 720 },
+    width: { ideal: Math.round((s * 16) / 9) },
+    height: { ideal: s },
     frameRate: { ideal: 30, min: 15 },
   };
   if (deviceId) video.deviceId = { exact: deviceId };
@@ -302,6 +306,7 @@ export class CameraController {
   stream: MediaStream | null = null;
   deviceLabel = '';
   private userZoom: number | undefined;
+  private shortSide: number | undefined;
   private md: Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'> | undefined;
   private log: (...a: unknown[]) => void;
 
@@ -334,19 +339,20 @@ export class CameraController {
     await this.applyDefaults();
   }
 
-  async start(opts: { tier: Tier; deviceId?: string }): Promise<MediaStream> {
+  async start(opts: { tier: Tier; deviceId?: string; resolution?: number }): Promise<MediaStream> {
     this.stop();
+    this.shortSide = opts.resolution;
     const cached = opts.deviceId ?? this.readCache();
     if (cached) {
       try {
-        this.stream = await this.open(buildVideoConstraints(opts.tier, cached));
+        this.stream = await this.open(buildVideoConstraints(opts.tier, cached, this.shortSide));
       } catch (e) {
         if (opts.deviceId) throw e;
         this.clearCache();
       }
     }
     if (!this.stream) {
-      this.stream = await this.open(buildVideoConstraints(opts.tier));
+      this.stream = await this.open(buildVideoConstraints(opts.tier, undefined, this.shortSide));
       await this.reselectRear(opts.tier);
     }
     this.deviceLabel = this.track?.label ?? '';
@@ -371,10 +377,10 @@ export class CameraController {
     const switchTo = async (id: string): Promise<boolean> => {
       this.stream?.getTracks().forEach((t) => t.stop());
       try {
-        this.stream = await this.open(buildVideoConstraints(tier, id));
+        this.stream = await this.open(buildVideoConstraints(tier, id, this.shortSide));
         return true;
       } catch {
-        this.stream = await this.open(buildVideoConstraints(tier));
+        this.stream = await this.open(buildVideoConstraints(tier, undefined, this.shortSide));
         return false;
       }
     };

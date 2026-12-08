@@ -48,6 +48,33 @@ export interface ScannerConfig {
   /** Custom worker factory (wins over workerUrl). Used by demo/ and bench/ to register comparator backends. */
   createWorker?: () => Worker;
   debug?: DebugOptions;
+  /** Battery / heat controls (docs/03 "Power"). */
+  power?: PowerOptions;
+  /**
+   * Camera and processing resolution as the short side: 720 (default, 1280x720) or 1080 (1920x1080, more
+   * pixels per module for small codes at roughly twice the engine cost).
+   */
+  resolution?: 720 | 1080;
+}
+
+export interface PowerOptions {
+  /** Processing cap in frames per second while a code is in view. Default 20 on phones/tablets, 30 elsewhere; 0 = uncapped. */
+  maxFps?: number;
+  /** Rate when nothing (no candidate, track or read) was seen for idleAfterMs. Default 8; 0 = no idle duty cycling. */
+  idleFps?: number;
+  /** Default 1000 ms. */
+  idleAfterMs?: number;
+  /** Page hidden (visibilitychange / pagehide): processing pauses at once, the camera stops after this. Default 2000 ms. */
+  hiddenGraceMs?: number;
+  /** Stop the camera after this long without user interaction (pointer, key, touch). Default 0 = off. */
+  autoStopMs?: number;
+}
+
+export type PowerReason = 'user' | 'hidden' | 'idle-timeout';
+export interface PowerState {
+  /** running: processing; paused: camera on, no processing; suspended: camera stopped. */
+  state: 'running' | 'paused' | 'suspended';
+  reason: PowerReason | null;
 }
 
 export interface ScanResult {
@@ -72,6 +99,18 @@ export interface ScanResult {
   /** SE engine: GS1 payload. */
   gs1?: boolean;
 }
+
+/**
+ * How camera frames reach the worker, best first (docs/03 "Frame ingest"):
+ * - 'worker-mstp': the camera track is transferred to the worker, read there with MediaStreamTrackProcessor
+ *   (Safari 18+, where MSTP exists only in workers); Y plane copied with VideoFrame.copyTo.
+ * - 'mstp': MediaStreamTrackProcessor on the main thread, VideoFrames transferred (Chrome).
+ * - 'videoframe': new VideoFrame(video) per rVFC callback, transferred, copyTo in the worker.
+ * - 'webgl': createImageBitmap(video) transferred; the worker draws it into a luma render target with
+ *   WebGL2 at the processing size and reads back 1 byte per pixel.
+ * - 'bitmap': createImageBitmap(video) resized to the processing size; 2D canvas readback + RGBA→Y.
+ */
+export type FramePath = 'worker-mstp' | 'mstp' | 'videoframe' | 'webgl' | 'bitmap';
 
 export type StageName = 'ingest' | 'stats' | 'track' | 'localize' | 'decode' | 'total';
 export const STAGES: readonly StageName[] = ['ingest', 'stats', 'track', 'localize', 'decode', 'total'];
@@ -99,6 +138,26 @@ export interface Telemetry {
   candidateCenter?: Point | null;
   /** SE engine (ABI 2+) extras: live tracks, cascade steps, adaptive steps, raw sharpness, SE_PIPE_* flags. */
   engine?: { abi: number; tracks: number; cascadeSteps: number; adaptiveSteps: number; sharpnessRaw: number; pipelineFlags: number };
+  /** Active frame path (see FramePath). */
+  framePath?: FramePath;
+  /** Mean per-frame acquisition cost since the previous telemetry event: main thread and worker. */
+  acquireMs?: { main: number; worker: number };
+  /** Mean backend process() time since the previous telemetry event (the engine itself). */
+  engineMs?: number;
+  /** Mean frame arrival → processed answer on the main thread (acquire + queue + ingest + engine). */
+  latencyMs?: number;
+  /** Size the engine processed when it differs from frameWidth x frameHeight (downscaled or rotated frame). */
+  processSize?: { w: number; h: number };
+  /** Scheduler (docs/03 "Power"): 'active' = full rate (a candidate was seen recently), 'idle' = idleFps. */
+  duty?: 'active' | 'idle';
+  /** Current target processing rate (0 = uncapped). `fps` is the measured processed rate. */
+  rateFps?: number;
+  /** Frames skipped by the rate cap / idle duty cycle (not counted in droppedFrames). */
+  throttledFrames?: number;
+  /** Processing is paused (by the app or because the page is hidden). */
+  paused?: boolean;
+  /** Time from attach() to the first result, or null until there is one. */
+  ttfrMs?: number | null;
 }
 
 export type ScanErrorCode =
