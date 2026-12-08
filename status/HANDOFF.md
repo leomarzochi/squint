@@ -22,7 +22,7 @@ Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-ag
   - Gate status is at the bottom of this file. Uncommitted until those gates pass.
 
 ## Next steps (in order)
-0. Fix the C128 false reads on soak seed 20261208 (see W gate status). Then rebuild dist.
+0. Fix the C128 false reads on soak seed 20261208 (see W gate status). Repro frames are in soak-repro/ (untracked).
 1. (Done for W.) Once W is green (ctest, WASM tests, `npm test` in js/, quick A/B vs build/T-native, 200k soak with 0 false reads):
    - Commit W together with V's debug dumps, and push.
    - Watch CI: `~/.local/bin/gh run list -L1`.
@@ -63,4 +63,4 @@ Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-ag
 - **Open false reads:** seed 20261208 gives 2 wrong (T gives 3), all fake Code 128 with a bad check or no stop. This predates W. **Fix this first in the next wave**: a wrong read is worse than no read.
 - Notch pruning and mixedPolarity exist but are default OFF. Notch gave +5 bench reads but +2 false reads per 100k soak frames.
 - The Qr_glare Code 128 clips are still unread. Each has one symbol at the polarity flip; next idea is a dedicated read of that symbol (local polarity per element plus model fit).
-- dist has not been rebuilt since wave 6. Run wasm/build.sh after CI is green.
+- dist rebuilt after CI green (afd9551), 2026-12-08.
