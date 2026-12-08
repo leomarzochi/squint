@@ -320,3 +320,24 @@ TEST_CASE("qr: inverted (light-on-dark) code reads after invertImage") {
   for (int i = 0; i < n && !ok; ++i) ok = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size()).status == Status::Ok;
   CHECK(ok);
 }
+
+// Real label (iPhone clip Qr_glare-23-57-04, 160x160 crop): a scratch crosses the bottom-left finder's
+// ring exactly on its centre row and column, so both centre-line cross-checks fail. findFinderNear
+// retries them 0.6 / 1.1 module off the centre line (status/T.md).
+TEST_CASE("findFinderNear: ring cut on the centre lines (real frame)") {
+  FILE* f = std::fopen(SE_TEST_DATA_DIR "/real/qr_finder_scratch.pgm", "rb");
+  REQUIRE(f);
+  int w = 0, h = 0, mx = 0;
+  REQUIRE(std::fscanf(f, "P5 %d %d %d", &w, &h, &mx) == 3);
+  std::fgetc(f);
+  std::vector<uint8_t> px(static_cast<size_t>(w) * h);
+  REQUIRE(std::fread(px.data(), 1, px.size(), f) == px.size());
+  std::fclose(f);
+  const se::ImageView v{px.data(), w, h, w};
+  se::qr::FinderHit hit;
+  REQUIRE(se::qr::findFinderNear(v, 78.f, 82.f, 8.4f, 2.f, &hit));
+  CHECK(std::fabs(hit.x - 80.f) < 3.f);
+  CHECK(std::fabs(hit.y - 80.f) < 3.f);
+  CHECK(hit.module > 7.f);
+  CHECK(hit.module < 10.f);
+}

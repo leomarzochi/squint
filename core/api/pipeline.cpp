@@ -1257,6 +1257,12 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
     const int from = cs.n;
     nCandTotal = localize(x, &cs, phase);
     const int nNew = cs.n - from;
+    if (g_prof.verbose)
+      for (int i = from; i < cs.n; ++i) {
+        const PointF c = quadCenter(cs.c[i].quad);
+        std::fprintf(stderr, "seq %u ph %d cand %d kind %d ml %d c %.0f,%.0f a %.2f mod %.2f score %.2f\n", x.seq, phase, i,
+                     static_cast<int>(cs.c[i].kind), cs.ml[i], c.x, c.y, cs.c[i].angleRad, cs.c[i].moduleEstimatePx, cs.c[i].score);
+      }
     int trackOf[kMaxCands];
     for (int& v : trackOf) v = -1;
     // rank: score = p * area_weight * (1 + 0.5 track_bonus)

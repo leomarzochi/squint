@@ -96,6 +96,8 @@ std::vector<Cond> conditions() {
   add("glare over a finder", true, [](SceneParams& p) { p.glare = 1; });
   add("glare 15% of data", true, [](SceneParams& p) { p.glare = 2; p.glareFrac = 0.15f; });
   add("mild curvature", true, [](SceneParams& p) { p.curvature = 1.0f / 25; p.maxAngle = 0.3f; });
+  add("strong curvature", true, [](SceneParams& p) { p.curvature = 1.0f / 14; p.maxAngle = 0.3f; p.modPx = 5; });
+  add("curvature + tilt", true, [](SceneParams& p) { p.curvature = 1.0f / 18; p.tilt = 0.25f; p.maxAngle = 0.5f; p.modPx = 5; });
   add("blur 4 px + contrast 25%", true, [](SceneParams& p) { p.motion = 4; p.contrast = 0.25f; });
   return c;
 }

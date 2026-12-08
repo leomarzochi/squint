@@ -263,3 +263,43 @@ TEST_CASE("golden: zxing blackbox QR + Code128 subset via se_decode_image") {
   CHECK(ok >= 0.95 * total);
   se_destroy(e);
 }
+
+// Real iPhone 17 Pro Max frame (bench/web/clips/real Good_code_128, 1920x1080 recording, 1200x800 crop):
+// Code 128 rotated 90 deg on a box label, text and box edges around it. Live (tier 2, 30 ms) must read it
+// within 3 frames, landscape and transposed to portrait; still mode reads it too. status/T.md.
+TEST_CASE("real frame: Code 128 on a box label, live and still") {
+  std::vector<uint8_t> px;
+  int w = 0, h = 0;
+  REQUIRE(loadPgm(std::string(SE_TEST_DATA_DIR) + "/real/c128_box_1080p_crop.pgm", px, w, h));
+  std::vector<uint8_t> tr(px.size());
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) tr[static_cast<size_t>(x) * h + y] = px[static_cast<size_t>(y) * w + x];
+  const std::string expect = "YQGK16842";
+  auto hasRead = [&](se_engine* e) {
+    int n = 0;
+    const se_result* r = se_results(e, &n);
+    for (int i = 0; i < n; ++i)
+      if (r[i].symbology == SE_SYM_CODE128 && std::string(r[i].text, r[i].text_len) == expect) return true;
+    return false;
+  };
+  for (int orient = 0; orient < 2; ++orient) {
+    const std::vector<uint8_t>& img = orient ? tr : px;
+    const int iw = orient ? h : w, ih = orient ? w : h;
+    se_config cfg;
+    std::memset(&cfg, 0, sizeof cfg);
+    cfg.max_width = 1920;
+    cfg.max_height = 1920;
+    cfg.tier = 2;
+    se_engine* e = se_create(&cfg);
+    REQUIRE(e);
+    int first = -1;
+    for (int f = 0; f < 3 && first < 0; ++f) {
+      REQUIRE(upload(e, img, iw, ih));
+      if (se_process_frame(e, iw, ih, 33.3 * f, 30.0) > 0 && hasRead(e)) first = f;
+    }
+    CHECK_MESSAGE(first >= 0, "live, orientation " << orient);
+    REQUIRE(upload(e, img, iw, ih));
+    CHECK_MESSAGE((se_decode_image(e, iw, ih) > 0 && hasRead(e)), "still, orientation " << orient);
+    se_destroy(e);
+  }
+}

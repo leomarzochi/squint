@@ -1,4 +1,5 @@
 #include "sched/scheduler.h"
+#include "sched/tools/seclip_header.h"
 
 #include "doctest.h"
 
@@ -147,4 +148,25 @@ TEST_CASE("Code 128 level-1 gate") {
   s.beginAt(schedNowMs(), 4.0);
   CHECK_FALSE(s.allowC128Level1(0.1f, 5.0));
   CHECK(s.allowC128Level1(0.5f, 5.0));
+}
+
+// clip_replay's .seclip header parser: phone recordings put device.cameraSettings (portrait camera
+// width/height) before the top-level frame size. Reading the nested one replayed 1920x1080 clips as
+// 1080x1920 garbage (no read on any real clip, status/T.md).
+TEST_CASE("seclip header: top-level size, escaped expected texts") {
+  const std::string h =
+      R"({"tags":["x"],"expected":[{"symbology":"qr","text":"{\"id\":\"44\",\"t\":\"lm\"}"},)"
+      R"({"symbology":"code128","text":"LVQG42389"}],"device":{"cameraSettings":{"height":1920,"width":1080}},)"
+      R"("format":"seclip","width":1920,"height":1080,"timestampsMs":[0,33.5,67],"notes":"width: 5"})";
+  se::seclip::SeclipHeader H;
+  REQUIRE(se::seclip::parseSeclipHeader(h, &H));
+  CHECK(H.width == 1920);
+  CHECK(H.height == 1080);
+  REQUIRE(H.timestampsMs.size() == 3);
+  CHECK(H.timestampsMs[1] == doctest::Approx(33.5));
+  REQUIRE(H.expected.size() == 2);
+  CHECK(H.expected[0] == R"({"id":"44","t":"lm"})");
+  CHECK(H.expected[1] == "LVQG42389");
+  se::seclip::SeclipHeader B;
+  CHECK_FALSE(se::seclip::parseSeclipHeader(R"({"device":{"width":640,"height":480}})", &B));
 }

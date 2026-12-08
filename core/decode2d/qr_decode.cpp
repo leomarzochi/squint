@@ -430,6 +430,12 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         const FormatResult& fr = mir ? f1 : f0;
         const GridView& g = mir ? g1 : g0;
         if (qr::g_debug) std::printf("  rot%d v%d: fmt ok=%d ec=%d mask=%d cost=%.2f mir=%d align=%d timing=%d/%d q=%.2f contrast=%.1f found=%d%d%d%d\n", r, v, fr.ok, fr.ec, fr.mask, fr.cost, mir, grid.alignFound, grid.timingRow, grid.timingCol, grid.timingQuality, grid.contrast, found[0], found[1], found[2], found[3]);
+        if (qr::g_debug >= 2 && fr.ok)  // grid dump (rows top-down, '#' dark, '.' light, 'x' erased)
+          for (int rr = 0; rr < g.dim; ++rr) {
+            std::printf("  G ");
+            for (int cc = 0; cc < g.dim; ++cc) std::putchar(g.e(rr, cc) ? 'x' : (g.s(rr, cc) > 0 ? '#' : '.'));
+            std::printf("\n");
+          }
         if (!fr.ok) break;
         if (v >= 7 && pass == 0) {
           const int vi2 = decodeVersionInfo(g);

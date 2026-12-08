@@ -35,6 +35,10 @@ struct Clusters {
   Cluster c[kMaxClusters];
   int n = 0;
   int rowStepHint = 1;
+  // findFinderNear only: retry the cross-checks off the centre line (a scratch / fold through the
+  // ring on real labels). Not in the frame-wide scan: there it turns half-glared finders into hits
+  // with biased centres (qr_bench "glare over a finder" 98 -> 90 %).
+  bool offCentreRetry = false;
   // fast path: does a recent cluster already cover this row hit?
   int findRecent(float cx, int y, float module) {
     for (int i = n - 1; i >= 0; --i) {
@@ -143,12 +147,38 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
     return;
   }
   float off, vt;
-  const int ix = static_cast<int>(cx);
-  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt)) return;
+  int ix = static_cast<int>(cx);
+  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt)) {
+    if (!cl.offCentreRetry) return;
+    // same for the vertical check: columns 0.6 / 1.1 module off the run centre
+    bool ok = false;
+    for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
+      const int xx = ix + static_cast<int>(std::lround(total * (f / 7.0f)));
+      if (xx != ix && xx >= 0 && xx < w && crossCheck(dark, w, h, xx, y, 0, 1, total, kTolCross, &off, &vt)) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return;
+  }
   const float cy = y + 0.5f + off;
   float offh, ht;
-  const int iy = static_cast<int>(cy);
-  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht)) return;
+  int iy = static_cast<int>(cy);
+  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht)) {
+    if (!cl.offCentreRetry) return;
+    // a scratch / fold / glare speck can cut the ring right on the centre row (real labels): retry the
+    // horizontal check 0.6 / 1.1 module off centre (still inside the 3x3 centre); the vertical and
+    // diagonal checks still apply
+    bool ok = false;
+    for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
+      const int yy = iy + static_cast<int>(std::lround(total * (f / 7.0f)));
+      if (yy != iy && yy >= 0 && yy < h && crossCheck(dark, w, h, ix, yy, 1, 0, total, kTolCross, &offh, &ht)) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return;
+  }
   cx = ix + 0.5f + offh;
   // chord midpoints of a rotated square drift: iterate v/h once more to converge
   float cy2 = cy;
@@ -875,26 +905,35 @@ bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, f
   for (int i = 255; i >= 0; --i) { acc += hist[i]; if (acc >= n / 20) { hi = i; break; } }
   if (hi - lo < 8) return false;
   ConstDark dark{&img, (lo + hi + 1) / 2};
-  Clusters cl;
-  scanRegion(dark, img.w, img.h, x0, y0, x1, y1, 1, cl);
-  mergeClusters(cl);
-  int best = -1;
-  float bestScore = 0;
   const float maxD = std::max(radiusMod * moduleEst, 2.0f);
-  for (int i = 0; i < cl.n; ++i) {
-    const Cluster& k = cl.c[i];
-    if (k.module < 0.5f * moduleEst || k.module > 2.0f * moduleEst) continue;
-    const float d = std::hypot(k.x - px, k.y - py);
-    if (d > maxD) continue;
-    const float s = k.count / (1.0f + d / moduleEst);
-    if (s > bestScore) { bestScore = s; best = i; }
+  // pass 0: centre-line cross-checks only; pass 1 (nothing found): off-centre retries, stricter
+  // acceptance (rotated data texture also passes off-centre checks: qr_18 golden)
+  for (int pass = 0; pass < 2; ++pass) {
+    Clusters cl;
+    cl.offCentreRetry = pass == 1;
+    scanRegion(dark, img.w, img.h, x0, y0, x1, y1, 1, cl);
+    mergeClusters(cl);
+    int best = -1;
+    float bestScore = 0;
+    for (int i = 0; i < cl.n; ++i) {
+      const Cluster& k = cl.c[i];
+      if (pass == 0 && (k.module < 0.5f * moduleEst || k.module > 2.0f * moduleEst)) continue;
+      if (pass == 1 && (k.module < 0.8f * moduleEst || k.module > 1.25f * moduleEst || k.count < 4)) continue;
+      const float d = std::hypot(k.x - px, k.y - py);
+      if (d > maxD) continue;
+      const float s = k.count / (1.0f + d / moduleEst);
+      if (s > bestScore) { bestScore = s; best = i; }
+    }
+    if (g_debug && pass == 1 && best >= 0)
+      std::printf("  findFinderNear retry hit %.1f,%.1f m=%.2f n=%d\n", cl.c[best].x, cl.c[best].y, cl.c[best].module, cl.c[best].count);
+    if (best < 0) continue;
+    out->x = cl.c[best].x;
+    out->y = cl.c[best].y;
+    out->module = cl.c[best].module;
+    out->count = cl.c[best].count;
+    return true;
   }
-  if (best < 0) return false;
-  out->x = cl.c[best].x;
-  out->y = cl.c[best].y;
-  out->module = cl.c[best].module;
-  out->count = cl.c[best].count;
-  return true;
+  return false;
 }
 
 // Debug / bench knobs (0 in production):
