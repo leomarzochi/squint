@@ -340,8 +340,12 @@ SE_NOINLINE void beamPass(const Edges& ev, const TableSet& T, Mode mode, const C
   constexpr int kMaxAnc = 3;
   Anc anc[kMaxAnc];
   int nAnc = 0;
+  // anchors start with a bar: a light->dark edge; with mixedPolarity also dark->light (bars brighter than
+  // the paper on this part of the line, e.g. specular glare on the ink). Data symbols and the terminal
+  // only use edge positions, so the rest of the pass is polarity-agnostic.
+  const bool anyPol = opt.mixedPolarity;
   for (int k0 = 0; k0 < ev.ne - 1; ++k0) {
-    if (ev.pol[k0] != -1) continue;
+    if (ev.pol[k0] != -1 && !anyPol) continue;
     for (int a = 0; a < T.nAnchors; ++a) {
       const Variant& av = T.anchors[a];
       if (av.merged && !allowMerged) continue;
@@ -698,6 +702,40 @@ SE_NOINLINE void refineEdgesMidLevel(const float* s, const float* hi, const floa
   // keep strictly increasing
   for (int k = 1; k < ne; ++k)
     if (E[k] <= E[k - 1] + 0.05f) E[k] = E[k - 1] + 0.05f;
+}
+
+// Removes "notches": a narrow element whose luminance never reaches its side of the local mid level
+// (a speck or sparkle inside a bar or space, e.g. metallic / glare-textured ink), with both of its
+// edges, so the neighbouring element becomes one. Polarity-agnostic: the element's side is given by
+// its bounding edges, and the envelope mid level works for dark-on-light and light-on-dark alike.
+// Returns the new edge count.
+SE_NOINLINE int pruneNotches(const float* s, const float* hi, const float* lo, int n, float maxW, float* E, int8_t* pol,
+                             float* strength, int ne) {
+  int out = 0;
+  for (int k = 0; k < ne; ++k) {
+    if (k + 1 < ne && out > 0 && E[k + 1] - E[k] < maxW) {
+      // element between E[k] and E[k + 1]: light if E[k] is dark->light (+1)
+      const bool light = pol[k] > 0;
+      const int a = std::max(0, int(std::ceil(E[k]))), b = std::min(n - 1, int(std::floor(E[k + 1])));
+      if (b >= a) {
+        float ext = light ? -1e30f : 1e30f;
+        for (int i = a; i <= b; ++i) ext = light ? std::max(ext, s[i]) : std::min(ext, s[i]);
+        const int c = std::clamp(int(0.5f * (E[k] + E[k + 1]) + 0.5f), 0, n - 1);
+        const float amp = hi[c] - lo[c];
+        // shallow: within 35% of the amplitude from the surrounding element's level (a blurred real
+        // narrow element of a small-module code still swings further)
+        const bool notch = light ? ext < lo[c] + 0.35f * amp : ext > hi[c] - 0.35f * amp;
+        // not next to saturation: inside a glare halo the swing is compressed, not notched
+        if (notch && amp > 1e-3f && hi[c] < 240.f) {
+          ++k;  // drop E[k] and E[k + 1]
+          continue;
+        }
+      }
+    }
+    E[out] = E[k], pol[out] = pol[k], strength[out] = strength[k];
+    ++out;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1210,6 +1248,7 @@ void fillResultText(DecodeResult& res, const uint8_t* codes, int nCodes, const C
 namespace detail {
 
 int g_code128Debug = 0;
+int g_c128Notch = 0;  // off: +2 soak false reads per 100k (fake-code128), no real-clip read gained
 int g_stitchStopCheck = 1;
 
 int makeDogKernel(float sigma, float* k) {
@@ -1667,7 +1706,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
           // the peak-edge estimator only runs to confirm a soft full read of the mid-level one
           if (method == 1 && !needConfirm) break;
           const int recBefore = nRec;
-          const int ne = extractEdges(deriv, mask, n, thr, EF, PF, SF, kMaxEdges);
+          int ne = extractEdges(deriv, mask, n, thr, EF, PF, SF, kMaxEdges);
           if (detail::g_code128Debug)
             std::printf(" line %d sigma %.2f method %d thr %.2f sigP %.2f ne %d modMeas %.2f\n", li, sigmas[si], method,
                         thr, sigP, ne, moduleMeasured);
@@ -1681,7 +1720,23 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             }
             refineEdgesMidLevel(smooth, envHi, envLo, n, EF, ne);
           }
+          // notch pruning runs as a second variant of the line's edges (only if it removes any): blurred
+          // real narrow elements can look like notches, so the unpruned edges always get their passes first
+          // small modules (< 2.5 px): blur keeps real narrow elements shallow too -> no pruning
+          const float mPx = moduleMeasured > 0 ? std::min(moduleMeasured, modEst) : modEst;
+          for (int pv = 0; pv < 2 && bestStrictRec < 0; ++pv) {
+          if (pv == 1) {
+            if (!haveSmooth || !detail::g_c128Notch || mPx < 2.5f) break;
+            const int ne2 = pruneNotches(smooth, envHi, envLo, n, 1.5f * mPx / step, EF, PF, SF, ne);
+            if (ne2 == ne || ne2 < 20) break;
+            ne = ne2;
+          }
           curEst = uint8_t(si * 2 + method);
+          if (detail::g_code128Debug >= 3) {
+            std::printf("  edges(px,pol):");
+            for (int i = 0; i < ne; ++i) std::printf(" %.1f%c", u0 + EF[i] * step - ulo, PF[i] < 0 ? 'v' : '^');
+            std::printf("\n");
+          }
           for (int i = 0; i < ne; ++i) {
             ER[i] = float(n - 1) - EF[ne - 1 - i];
             PR[i] = int8_t(-PF[ne - 1 - i]);
@@ -1702,6 +1757,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
               }
             }
           }
+          }
           for (int i = recBefore; i < nRec; ++i) needConfirm |= recs[i].full != 0;
         }
       }
@@ -1714,6 +1770,10 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     for (int i = 0; i < nRec; ++i) {
       info->bestAnchored = std::max(info->bestAnchored, int(recs[i].nSym));
       info->softFull += recs[i].full != 0;
+      if (recs[i].mode == uint8_t(Mode::FromStop) && !recs[i].full && recs[i].nSym > info->nBestStop) {
+        info->nBestStop = std::min(16, int(recs[i].nSym));
+        std::memcpy(info->bestStop, recs[i].sym, size_t(info->nBestStop));
+      }
     }
     info->checksumFailed = sawChecksumFail;
     info->glareLines = glareLinesSeen;
@@ -1956,9 +2016,19 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       float units[kMaxRecords], wS[kMaxRecords], wE[kMaxRecords];
       int nu = 0, ns = 0, nE = 0;
       int nFromFull = -1;
+      // anchor geometry only from records that read past their anchor cleanly (>= 2 symbols, <= 1
+      // merge) when any exist for that side: 1-symbol anchors on texture (metallic / glare ink) sit at
+      // other positions and scales and skewed N (agent W)
+      bool goodSide[2] = {false, false};
+      auto geoOk = [&](const Record& R) { return R.full || (R.nSym >= 2 && R.merges <= 1); };
+      for (int i = 0; i < nRec; ++i)
+        if (recs[i].orient == o && !recs[i].full && geoOk(recs[i])) goodSide[recs[i].mode] = true;
+      auto geoUse = [&](const Record& R) {
+        return R.full || geoOk(R) || !goodSide[R.mode] || !detail::g_stitchStopCheck;
+      };
       for (int i = 0; i < nRec; ++i) {
         const Record& R = recs[i];
-        if (R.orient != o) continue;
+        if (R.orient != o || !geoUse(R)) continue;
         units[nu++] = R.unitPx;
         if (R.full) {
           nFromFull = R.nSym;
@@ -1992,14 +2062,14 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
         float uS[kMaxRecords];
         int nuS = 0;
         for (int i = 0; i < nRec; ++i)
-          if (recs[i].orient == o && recs[i].mode == uint8_t(Mode::FromStart)) uS[nuS++] = recs[i].unitPx;
+          if (recs[i].orient == o && recs[i].mode == uint8_t(Mode::FromStart) && geoUse(recs[i])) uS[nuS++] = recs[i].unitPx;
         std::nth_element(uS, uS + nuS / 2, uS + nuS);
         const float uRef = uS[nuS / 2];
         nE = 0;
         nu = 0;
         for (int i = 0; i < nRec; ++i) {
           const Record& R = recs[i];
-          if (R.orient != o) continue;
+          if (R.orient != o || !geoUse(R)) continue;
           if (R.mode == uint8_t(Mode::FromStop)) {
             if (std::fabs(R.unitPx - uRef) > kStopUnitTol * uRef) continue;
             wE[nE++] = R.wAnchor;
@@ -2076,8 +2146,126 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       if (info) info->stitched = true, info->acceptPath = 2;
     }
   }
+  // cross-frame accumulation (agent W): this frame's anchored partials join the track's votes
+  if (!accepted && opt.accum && opt.stitch && !timedOut) {
+    Code128Accum& A = *opt.accum;
+    if (!A.active || A.frame != opt.accumFrame) {
+      // dominant orientation of this frame: most confident anchored symbols
+      float conf[2] = {0, 0};
+      for (int i = 0; i < nRec; ++i) {
+        const Record& R = recs[i];
+        if (R.est & 0x80) continue;
+        for (int j = 0; j < R.nSym; ++j)
+          if (R.symCost[j] >= kVoteMargin) conf[R.orient > 0] += 1.f;
+      }
+      const int o = conf[1] >= conf[0] ? 1 : -1;
+      if (conf[o > 0] >= 3.f) {
+        if (!A.active) {
+          std::memset(A.w, 0, sizeof A.w);
+          std::memset(A.f, 0, sizeof A.f);
+          std::memset(A.nHist, 0, sizeof A.nHist);
+          std::memset(A.startVotes, 0, sizeof A.startVotes);
+          A.ax = float(o) * dx, A.ay = float(o) * dy;
+          A.nFrames = 0;
+          A.active = true;
+        }
+        if (float(o) * (dx * A.ax + dy * A.ay) > 0.7f) {  // same reading direction as the votes (else skip)
+          A.frame = opt.accumFrame;
+          ++A.nFrames;
+          // per side / index: summed line weights of this frame -> the frame's best symbol only
+          float* fv = votes;  // [2][kC128AccPos][103], scratch from the stitch stage
+          std::memset(fv, 0, sizeof(float) * 2 * kC128AccPos * 103);
+          float wS = 0, wE = 0, uS = 0, uE = 0;
+          int nS = 0, nE2 = 0;
+          int sv[3] = {0, 0, 0};
+          for (int i = 0; i < nRec; ++i) {
+            const Record& R = recs[i];
+            if (R.orient != o || (R.est & 0x80) || R.full) continue;
+            const int side = R.mode == uint8_t(Mode::FromStart) ? 0 : 1;
+            if (R.nSym >= 2 && R.merges <= 1) {
+              if (side == 0) wS += R.wAnchor, uS += R.unitPx, ++nS;
+              else wE += R.wAnchor, uE += R.unitPx, ++nE2;
+            }
+            if (side == 0 && R.startCode >= kStartA && R.nSym >= 2 && R.symCost[0] >= kVoteMargin) sv[R.startCode - kStartA]++;
+            for (int j = 0; j < R.nSym && j < kC128AccPos; ++j)
+              if (R.symCost[j] >= kVoteMargin) fv[(side * kC128AccPos + j) * 103 + R.sym[j]] += std::min(1.f, R.symCost[j] / 2.f);
+          }
+          for (int sc = 0; sc < 3; ++sc)
+            if (sv[sc] >= 2 && A.startVotes[sc] < 255) ++A.startVotes[sc];
+          for (int side = 0; side < 2; ++side)
+            for (int j = 0; j < kC128AccPos; ++j) {
+              const float* v = fv + (side * kC128AccPos + j) * 103;
+              int bi = -1;
+              float b1 = 0, b2 = 0;
+              for (int sy = 0; sy < 103; ++sy) {
+                if (v[sy] > b1) b2 = b1, b1 = v[sy], bi = sy;
+                else if (v[sy] > b2) b2 = v[sy];
+              }
+              if (bi < 0 || b1 < 1.f || b1 < 1.5f * b2 + 0.25f) continue;  // >= 1 line-weight, clear in-frame
+              A.w[side][j][bi] = uint16_t(std::min(60000.f, A.w[side][j][bi] + 16.f * std::min(b1, 2.f)));
+              if (A.f[side][j][bi] < 255) ++A.f[side][j][bi];
+            }
+          if (nS > 0 && nE2 > 0) {
+            const float unit = 0.5f * (uS / nS + uE / nE2);
+            const float modules = (wE / nE2 - wS / nS) / unit;
+            const int N = int(std::lround((modules - 13.f) / 11.f)) - 1;
+            if (N >= 2 && N <= kC128AccPos && A.nHist[N] < 255) ++A.nHist[N];
+          }
+        }
+      }
+    }
+    // accept from the votes
+    if (A.active && A.nFrames >= 2) {
+      int N = -1, nb = 0;
+      for (int k = 2; k <= kC128AccPos; ++k)
+        if (A.nHist[k] > nb) nb = A.nHist[k], N = k;
+      int sc = -1, scv = 0;
+      for (int k = 0; k < 3; ++k)
+        if (A.startVotes[k] > scv) scv = A.startVotes[k], sc = kStartA + k;
+      bool ok = N > 0 && nb >= 2 && scv >= 2;
+      for (int k = 2; k <= kC128AccPos && ok; ++k)  // N must be unambiguous
+        if (k != N && A.nHist[k] * 2 > nb) ok = false;
+      if (ok) {
+        codes[0] = uint8_t(sc);
+        for (int p = 1; p <= N && (ok || detail::g_code128Debug > 1); ++p) {
+          // position p = index p-1 from the start, index N-p from the stop
+          int bi = -1, fb = 0;
+          float b1 = 0, b2 = 0;
+          for (int sy = 0; sy < 103; ++sy) {
+            float w = 0;
+            int fr = 0;
+            if (p - 1 < kC128AccPos) w += A.w[0][p - 1][sy], fr += A.f[0][p - 1][sy];
+            if (N - p < kC128AccPos) w += A.w[1][N - p][sy], fr += A.f[1][N - p][sy];
+            if (w > b1) b2 = b1, b1 = w, bi = sy, fb = fr;
+            else if (w > b2) b2 = w;
+          }
+          if (detail::g_code128Debug > 1) std::printf("  acc pos %d best %d w %.0f f %d second %.0f\n", p, bi, b1, fb, b2);
+          if (bi < 0 || fb < 3 || b1 < 2.f * b2 + 16.f) ok = false;
+          else codes[p] = uint8_t(bi);
+        }
+        int len;
+        bool g, ri;
+        char big[kMaxTextBytes];
+        if (ok && checksumOk(codes[0], codes + 1, N) &&
+            detail::code128CodesToText(codes, N + 1, false, big, kMaxTextBytes, &len, &g, &ri)) {
+          nCodes = N + 1;
+          chosenOrient = (A.ax * dx + A.ay * dy) > 0 ? 1 : -1;
+          accepted = true;
+          if (info) info->stitched = true, info->acceptPath = 4;
+          if (detail::g_code128Debug) std::printf(" accum accept N=%d frames=%d\n", N, A.nFrames);
+        }
+      }
+      if (detail::g_code128Debug && !accepted) std::printf(" accum frames=%d N=%d(%d) start %d(%d)\n", A.nFrames, N, nb, sc, scv);
+    }
+  }
   if (!accepted) {
     res.status = timedOut ? Status::OutOfBudget : (sawChecksumFail ? Status::ChecksumFailed : Status::NotFound);
+    return res;
+  }
+  // empty payload (start + checksum only): never printed in practice, and the model-based stage can fit
+  // it on texture (negatives, agent W)
+  if (nCodes < 3) {
+    res.status = Status::NotFound;
     return res;
   }
   if (rs) rs->reset();  // read: nothing to resume

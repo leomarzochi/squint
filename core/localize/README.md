@@ -10,5 +10,8 @@
   blocks at stride 8 with 12σ² noise subtraction, and coherence/energy gates. Then 8-connected components with
   consistent orientation, and a merge of collinear fragments (e.g. split by glare). Then angle refinement by
   cross-correlating two parallel lines, quiet-zone extension along the scan direction, bar-height extent, and an
-  edge-count filter (≥ 8 alternating edges; this rejects label borders and other step edges).
+  edge-count filter (≥ 8 alternating edges; this rejects label borders and other step edges). Long, short-barred
+  components also get an axis fit (agent W). Under steep perspective the bars are sheared against the code axis, so a
+  scan along the bar normal drifts off the bars. The fit measures the bar-extent centre in 4 segments, fits a line
+  through them, and turns the scan direction onto the code axis when it is straight and tilted 3–25°.
 - **Cost (native Mac, i7):** about 0.3 ms at 320x180 and 0.6–0.9 ms at 640x360. For tier-low phones, assume 4–6x.

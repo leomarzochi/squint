@@ -57,6 +57,24 @@ struct Code128Resume {
   bool pending() const { return active; }
 };
 
+// Cross-frame symbol accumulator (caller-owned, one per live track; agent W). When a call reads nothing
+// it adds its anchored partial reads per side (symbol index from the start anchor / from the stop
+// anchor, so no length is needed) plus its length estimate N, oriented in image space. A read is
+// accepted from the accumulated votes when every position has a decisive symbol seen in >= 2 frames,
+// the start code and N are seen in >= 2 frames, and the checksum holds (it never selects).
+constexpr int kC128AccPos = 24;  // positions kept per side
+struct Code128Accum {
+  bool active = false;
+  uint32_t frame = 0;      // caller's frame id of the last update (one update per frame)
+  int32_t nFrames = 0;     // frames that contributed
+  float ax = 0, ay = 0;    // reading direction (image) the votes refer to
+  uint16_t w[2][kC128AccPos][103];   // [side 0 = from start, 1 = from stop][index][symbol] weight x 16
+  uint8_t f[2][kC128AccPos][103];    // frames with this symbol as the frame's best at that index
+  uint8_t nHist[kC128AccPos + 1];    // frames per N estimate (data symbols incl. checksum)
+  uint8_t startVotes[3];
+  void reset() { active = false, nFrames = 0; }
+};
+
 struct Code128Options {
   int numScanlines = 10;          // 1..16, spread across the bar height
   int beamWidth = 8;              // 1..32
@@ -73,12 +91,16 @@ struct Code128Options {
   bool tryBothDirections = true;  // upside-down codes
   bool stitch = true;             // stop-anchored passes + per-position voting across scanlines
   bool invertPolarity = false;   // light bars on a dark background (profile negated after sampling)
+  bool mixedPolarity = false;    // anchors of either polarity (bars lighter than the paper on part of the
+                                 // code: specular glare on glossy ink); stitching mixes them (agent W)
   bool gs1Prefix = true;          // GS1-128: prefix text with "]C1" (FNC1 in later positions -> GS 0x1D)
   int staleLines = 0;             // >0: edge stage stops after this many lines without progress (no full
                                   // read, no anchored growth). 3 halves failing hard-frame cost but loses
                                   // ~1 image/bucket on blur-12 / contrast-15 (status/H.md): use on tier-low
   bool (*timeUp)(void*) = nullptr;  // deadline hook, polled between scanlines
   void* timeUpCtx = nullptr;
+  Code128Accum* accum = nullptr;   // live, raw frame: cross-frame stitching (see Code128Accum)
+  uint32_t accumFrame = 0;         // caller's frame id (accum gets one update per frame)
   Code128Resume* resume = nullptr;  // level >= 1: chunked model-based stage (see Code128Resume); null =
                                     // a timeUp() mid-stage loses the stage's progress
 };
@@ -100,7 +122,10 @@ struct Code128Info {
   int resumedFrom = 0;      // level >= 1: 1 + 2 * model-based line + dir this call resumed at (0 = fresh)
   bool suspended = false;   // OutOfBudget with progress saved in Code128Options::resume
   int realigned = 0;        // resumed run: 1 shifted onto this frame's edges, -1 edges did not match (restarted)
-  int acceptPath = -1;      // 0 strict line, 1 edge estimators / lines agree, 2 stitched votes, 3 model-based
+  int acceptPath = -1;      // 0 strict line, 1 edge estimators / lines agree, 2 stitched votes, 3 model-based,
+                            // 4 cross-frame accumulated votes (Code128Accum)
+  int nBestStop = 0;        // longest stop-anchored partial: symbols from the stop side (diagnostics)
+  uint8_t bestStop[16] = {};
   int nCodes = 0;           // start + data + checksum (stop excluded)
   uint8_t codes[kC128MaxSymbols + 2] = {};
 };
@@ -125,6 +150,7 @@ float estimateLevel1Worth(const Code128Info& level0Info);
 
 namespace detail {
 extern int g_code128Debug;  // test-only: print per-pass diagnostics
+extern int g_c128Notch;  // notch pruning (agent W), default 0 (soak false reads); tests flip it
 extern int g_stitchStopCheck;  // test-only A/B: 0 disables the stitch stop-anchor checks (default 1)
 // Derivative-of-Gaussian filter of a profile (exposed for the SIMD/scalar parity test).
 // kernel: 2*radius+1 taps (antisymmetric), out[i] = sum_j kernel[j+radius] * in[clamp(i+j)].

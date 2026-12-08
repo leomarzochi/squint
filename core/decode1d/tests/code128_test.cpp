@@ -7,6 +7,7 @@
 #include "decode1d/code128.h"
 #include "decode1d/code128_tables.h"
 #include "decode1d/tests/harness.h"
+#include "localize/linear1d.h"
 #include "doctest.h"
 
 using namespace se;
@@ -395,12 +396,127 @@ TEST_CASE("code128 soak repro: no read without a stop pattern (stitch stop-ancho
     pl.minLocalizeWidth = 480;
     std::string got;
     detail::g_stitchStopCheck = 0;  // the old behaviour reproduces the false read
+    detail::g_c128Notch = 0;        // notch pruning (agent W) also removes it
     CHECK(pl.runE2E(v, nullptr, &got));
     detail::g_stitchStopCheck = 1;
+    detail::g_c128Notch = 0;
     got.clear();
     CHECK(!pl.runE2E(v, nullptr, &got));
     std::vector<uint8_t> mask;
     makeGlareMask(v, &mask);
     CHECK(!pl.runE2E(v, mask.data(), &got));
   }
+}
+
+// Cross-frame accumulation (agent W): a glare blob hides a different part of the code in alternating
+// frames. No single frame reads (in-frame stitching misses the hidden symbols); the per-track votes do.
+TEST_CASE("code128 cross-frame accumulator reads what no single frame can") {
+  const char* txt = "W128-ACCUM-42";
+  std::vector<uint8_t> codes;
+  REQUIRE(encodeCode128(txt, int(std::strlen(txt)), false, &codes));
+  const float pos[2] = {0.35f, 0.65f};
+  std::vector<uint8_t> img[2], mask[2];
+  Candidate cand[2];
+  for (int k = 0; k < 2; ++k) {
+    RenderParams p;
+    p.modulePx = 3.f;
+    p.angleDeg = 4.f;
+    p.glare = true;
+    p.glareFrac = 0.2f;
+    p.barHeightPx = 30.f;
+    p.glarePos = pos[k];
+    p.seed = 77 + k;
+    img[k].assign(size_t(p.W) * p.H, 0);
+    RenderInfo ri;
+    renderBars(codesToWidths(codes), p, img[k].data(), p.W, &ri);
+    cand[k] = candidateFromRender(ri, p.modulePx);
+    ImageView v{img[k].data(), p.W, p.H, p.W};
+    makeGlareMask(v, &mask[k]);
+  }
+  Code128Options o;
+  std::vector<uint8_t> scr(decodeCode128ScratchBytes(o));
+  for (int k = 0; k < 2; ++k) {  // alone: nothing
+    ImageView v{img[k].data(), 1280, 720, 1280};
+    CHECK(decodeCode128(v, cand[k], o, mask[k].data(), scr.data(), scr.size()).status != Status::Ok);
+  }
+  Code128Accum acc;
+  o.accum = &acc;
+  int firstRead = -1;
+  for (int f = 0; f < 8 && firstRead < 0; ++f) {
+    o.accumFrame = uint32_t(f + 1);
+    ImageView v{img[f & 1].data(), 1280, 720, 1280};
+    Code128Info info;
+    const DecodeResult r = decodeCode128(v, cand[f & 1], o, mask[f & 1].data(), scr.data(), scr.size(), &info);
+    if (r.status == Status::Ok) {
+      CHECK(std::string(r.text, size_t(r.textLen)) == txt);
+      CHECK(info.acceptPath == 4);
+      CHECK(r.confidence < 0.7f);  // weak: the live pipeline still asks for a 2nd frame
+      firstRead = f;
+    }
+  }
+  CHECK(firstRead >= 2);
+  // the same frame id twice adds nothing
+  Code128Accum a2;
+  o.accum = &a2;
+  for (int f = 0; f < 8; ++f) {
+    o.accumFrame = 5;
+    ImageView v{img[f & 1].data(), 1280, 720, 1280};
+    CHECK(decodeCode128(v, cand[f & 1], o, mask[f & 1].data(), scr.data(), scr.size()).status != Status::Ok);
+  }
+}
+
+// Real frames (iPhone, agent W). Steep angle: the bars are sheared against the code axis, so the scan
+// direction along the bar normal drifts off the short bars; the localizer's axis fit turns it onto the
+// axis (core/localize refineAxis) and the code reads.
+TEST_CASE("real frame: sheared Code 128 at a steep angle (localizer axis fit)") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_hard_angle_crop.pgm").c_str(), &fr));
+  ImageView v = fr.view();
+  std::vector<uint8_t> scr(localizeLinearScratchBytes(v.w, v.h));
+  int reads[2] = {0, 0};
+  for (int axis = 0; axis < 2; ++axis) {
+    detail::g_linearAxis = axis;
+    Candidate c[8];
+    const int n = localizeLinear(v, 1.f, 1.f, c, 8, scr.data(), scr.size());
+    Pipeline pl;
+    for (int i = 0; i < n; ++i) {
+      std::string got;
+      if (pl.runCandidate(v, c[i], nullptr, &got)) {
+        CHECK(got == "LVQG42389");
+        ++reads[axis];
+      }
+    }
+  }
+  detail::g_linearAxis = 1;
+  CHECK(reads[0] == 0);
+  CHECK(reads[1] >= 1);
+}
+
+// Glare polarity flip: metallic ink is brighter than the paper on the left of the code and textured
+// ("notches" inside bars). Notch pruning gives the stop-anchored pass 6+ correct symbols (was 3).
+TEST_CASE("real frame: glare-textured Code 128, notch pruning lengthens the anchored read") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_glare_flip_crop.pgm").c_str(), &fr));
+  ImageView v = fr.view();
+  Candidate c;
+  c.quad.p[0] = {48, 110}, c.quad.p[1] = {558, 82}, c.quad.p[2] = {558, 92}, c.quad.p[3] = {48, 120};
+  c.angleRad = -0.055f;
+  c.moduleEstimatePx = 4.1f;
+  Code128Options o;
+  std::vector<uint8_t> s(decodeCode128ScratchBytes(o));
+  int anchored[2];
+  for (int notch = 0; notch < 2; ++notch) {
+    detail::g_c128Notch = notch;
+    Code128Info info;
+    const DecodeResult r = decodeCode128(v, c, o, nullptr, s.data(), s.size(), &info);
+    CHECK(r.status != Status::Ok);  // one symbol in the washed-out transition is unreadable
+    // correct symbols from the stop side: 81 25 24 19 18 20 39 49 54 44 (LVQG42389 read backwards)
+    const uint8_t want[] = {81, 25, 24, 19, 18, 20, 39, 49, 54, 44};
+    int k = 0;
+    while (k < info.nBestStop && k < 10 && info.bestStop[k] == want[k]) ++k;
+    anchored[notch] = k;
+  }
+  detail::g_c128Notch = 0;
+  CHECK(anchored[0] <= 4);
+  CHECK(anchored[1] >= 6);
 }

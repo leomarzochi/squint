@@ -284,6 +284,7 @@ TEST_CASE("live: weak Code 128 read needs 2-frame confirmation; fixed decoder re
   REQUIRE(se::testh::readPGM((std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/c685_seed20261128_f00.pgm").c_str(), &fr));
   for (int check = 0; check < 2; ++check) {
     se::detail::g_stitchStopCheck = check;
+    se::detail::g_c128Notch = check;  // notch pruning (agent W) also removes this read: old path = both off
     se_engine* e = makeEngine(fr.w, fr.h, SE_ENGINE_NO_ZXING);
     REQUIRE(e);
     int perFrame[4];
@@ -306,6 +307,7 @@ TEST_CASE("live: weak Code 128 read needs 2-frame confirmation; fixed decoder re
     se_destroy(e);
   }
   se::detail::g_stitchStopCheck = 1;
+  se::detail::g_c128Notch = 0;
 }
 
 TEST_CASE("inverted (light-on-dark) Code 128: still and live read it") {

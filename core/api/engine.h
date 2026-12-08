@@ -87,6 +87,13 @@ struct C1Resume {
   Code128Resume rs;
 };
 
+// Cross-frame Code 128 symbol votes (decode1d Code128Accum), one slot per tracker slot (agent W).
+struct C128Acc {
+  int32_t trackId = -1;
+  uint32_t seq = 0;  // frame of the last update
+  Code128Accum acc;
+};
+
 namespace detail {
 // Test-only: > 0 makes every chunked level-1 call suspend after this many timeUp polls (on top of the
 // deadline), so tests can force chunking independently of machine speed / load.
@@ -116,6 +123,7 @@ struct se_engine {
   uint32_t seq = 0;            // processed live frames
   se::pipe::WeakRead weak[se::pipe::kWeakSlots];
   se::pipe::C1Resume c1Resume[se::Tracker::kMaxTracks];
+  se::pipe::C128Acc c128Acc[se::Tracker::kMaxTracks];
   int roiKey[4] = {0, 0, 0, 0};  // ROI of the tracker state (pipeline coords), reset on change
   float stepCost[se::pipe::kStepCount];
   double zxingFullLastTs = -1e18;

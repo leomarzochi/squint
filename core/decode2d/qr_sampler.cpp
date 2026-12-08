@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "decode2d/qr_tables.h"
+#include <cstdio>
+namespace se { namespace qr { extern int g_debug; } }
 
 namespace se {
 
@@ -311,6 +313,13 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
   const bool tv = timingOffsets(frame, H, dim, false, rowOff, &qv);
   if (!th) for (int i = 0; i < dim; ++i) colOff[i] = 0;
   if (!tv) for (int i = 0; i < dim; ++i) rowOff[i] = 0;
+  if (qr::g_debug >= 3) {
+    std::printf("  timing th=%d qh=%.2f tv=%d qv=%.2f\n  colOff", th, qh, tv, qv);
+    for (int i = 0; i < dim; ++i) std::printf(" %+.2f", colOff[i]);
+    std::printf("\n  rowOff");
+    for (int i = 0; i < dim; ++i) std::printf(" %+.2f", rowOff[i]);
+    std::printf("\n");
+  }
 
   // --- residual field at the control points (v >= 7 with several alignment patterns)
   double rdx[kMaxCtl], rdy[kMaxCtl];

@@ -12,7 +12,9 @@
 //     edge count along the center line.
 #include "localize/linear1d.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #if defined(__wasm_simd128__)
@@ -97,6 +99,9 @@ inline float gradAlong(const ImageView& img, float x, float y, float dx, float d
 }  // namespace
 
 namespace detail {
+
+int g_linearDebug = 0;
+int g_linearAxis = 1;
 
 void cellTensorsScalar(const ImageView& img, int32_t* cells) {
   const int cw = (img.w + 7) / 8, ch = (img.h + 7) / 8;
@@ -358,6 +363,102 @@ __attribute__((noinline)) void refineComp(const ImageView& img, float noiseSigma
   }
 }
 
+// Sheared codes (steep perspective): the bars are not perpendicular to the code axis, so a scanline
+// along the gradient direction drifts off the (short) bars. Measures the bar-extent centre in 4
+// segments along the scan direction, fits a line through them and, when the code axis is tilted
+// against the scan direction by > ~3 deg, turns the scan direction onto the axis (bars stay crossed:
+// the decoder only needs to stay inside them). The rect is re-expressed around the same centre.
+__attribute__((noinline)) void refineAxis(const ImageView& img, Comp& c, float* prof, int profCap) {
+  const float len = c.uhi - c.ulo, hgt = c.vhi - c.vlo;
+  if (len < 4 * hgt || len < 48 || hgt < 4) return;  // only long, short-barred codes drift off
+  const float dx = std::cos(c.theta), dy = std::sin(c.theta);
+  const float bx = -dy, by = dx;
+  const float vext = std::fmax(8.f, 0.3f * hgt);
+  const int v0 = int(std::floor(c.vlo - vext)), v1 = int(std::ceil(c.vhi + vext));
+  const int n = v1 - v0 + 1;
+  if (n > profCap || n < 8) return;
+  constexpr int kSeg = 4, ns = 8;
+  float uc[kSeg], vc[kSeg], hh[kSeg];
+  int nOk = 0;
+  for (int s = 0; s < kSeg; ++s) {
+    const float ua = c.ulo + len * (s + 0.1f) / kSeg, ub = c.ulo + len * (s + 0.9f) / kSeg;
+    for (int v = v0; v <= v1; ++v) {
+      float acc = 0;
+      int k = 0;
+      for (int i = 0; i < ns; ++i) {
+        const float u = ua + (ub - ua) * (i + 0.5f) / ns;
+        const float x = c.cx + dx * u + bx * v, y = c.cy + dy * u + by * v;
+        if (!inside(img, x, y)) continue;
+        const float ph = (i & 1) ? 0.5f : 0.f;
+        acc += gradAlong(img, x + dx * ph, y + dy * ph, dx, dy);
+        ++k;
+      }
+      prof[v - v0] = k ? acc / k : 0.f;
+    }
+    // strongest run (by integral) above 40% of the segment peak, inside the current rect
+    const int ia = std::max(0, int(c.vlo - 0.25f * hgt) - v0), ib = std::min(n - 1, int(c.vhi + 0.25f * hgt) - v0);
+    float ref = 0;
+    for (int i = ia; i <= ib; ++i) ref = std::fmax(ref, prof[i]);
+    if (ref <= 0) continue;
+    const float thr = 0.4f * ref;
+    int lo = -1, hi = -1;
+    float bestSum = 0;
+    for (int i = ia; i <= ib;) {
+      if (prof[i] < thr) {
+        ++i;
+        continue;
+      }
+      int j = i, gap = 0;
+      float sum = 0;
+      int last = i;
+      for (; j <= ib; ++j) {
+        if (prof[j] >= thr) sum += prof[j], last = j, gap = 0;
+        else if (++gap > 2) break;
+      }
+      if (sum > bestSum) bestSum = sum, lo = i, hi = last;
+      i = j + 1;
+    }
+    if (lo < 0 || hi - lo < 2) continue;
+    uc[nOk] = 0.5f * (ua + ub);
+    vc[nOk] = 0.5f * float(lo + hi) + v0;
+    hh[nOk] = 0.5f * float(hi - lo + 1);
+    ++nOk;
+  }
+  if (nOk < 4) return;  // all segments: a glare stripe / occlusion in one segment fakes a tilt
+  float hmin = hh[0], hmax = hh[0];
+  for (int i = 1; i < nOk; ++i) hmin = std::fmin(hmin, hh[i]), hmax = std::fmax(hmax, hh[i]);
+  if (hmax > 2.5f * hmin) return;  // bar extents must roughly agree (perspective changes them ~2x at most)
+  float mu = 0, mv = 0;
+  for (int i = 0; i < nOk; ++i) mu += uc[i], mv += vc[i];
+  mu /= nOk, mv /= nOk;
+  float suu = 0, suv = 0;
+  for (int i = 0; i < nOk; ++i) suu += (uc[i] - mu) * (uc[i] - mu), suv += (uc[i] - mu) * (vc[i] - mv);
+  if (suu <= 0) return;
+  const float b = suv / suu;
+  float res = 0, hm = 0;
+  for (int i = 0; i < nOk; ++i) {
+    const float r = vc[i] - (mv + b * (uc[i] - mu));
+    res = std::fmax(res, std::fabs(r));
+    hm += hh[i];
+  }
+  hm /= nOk;
+  if (detail::g_linearDebug)
+    std::printf("lin axis nOk %d b %.3f res %.2f hm %.2f th %.1f\n", nOk, b, res, hm, c.theta * 57.3f);
+  // straight axis (centres on a line within 0.4 bar half-heights), tilt 3..25 deg
+  if (res > 0.4f * hm + 1.f || std::fabs(b) < 0.05f || std::fabs(b) > 0.47f) return;
+  // new frame (comp origin cx, cy = 0): same centre, on the fitted axis
+  const float umid = 0.5f * (c.ulo + c.uhi), vmidA = mv + b * (umid - mu);
+  const float px = dx * umid + bx * vmidA, py = dy * umid + by * vmidA;
+  const float sq = std::sqrt(1.f + b * b);
+  const float hu = 0.5f * len * sq;
+  c.theta += std::atan(b);
+  const float ndx = std::cos(c.theta), ndy = std::sin(c.theta);
+  const float nu = px * ndx + py * ndy, nv = -px * ndy + py * ndx;
+  // half height across the new axis: the bar half-extent (measured along the old bar normal)
+  const float hv = hm / sq + 1.f;
+  c.ulo = nu - hu, c.uhi = nu + hu, c.vlo = nv - hv, c.vhi = nv + hv;
+}
+
 inline float angleDiff(float a, float b) {  // orientation difference modulo pi, in [0, pi/2]
   float d = std::fmod(std::fabs(a - b), kPi);
   return d > kPi / 2 ? kPi - d : d;
@@ -526,6 +627,9 @@ static int localizeLinearImpl(const ImageView& small, float scaleToFull, float n
     const float coh = c.cohSum / c.count;
     c.score = coh * (c.count >= 8 ? 1.f : 0.5f + c.count / 16.f);
     c.alive = true;
+    if (detail::g_linearDebug)
+      std::printf("lin comp %d n %d th %.1f u [%.0f %.0f] v [%.0f %.0f] coh %.2f score %.2f\n", nComps, c.count,
+                  c.theta * 57.3f, c.ulo, c.uhi, c.vlo, c.vhi, coh, c.score);
     ++nComps;
   }
 
@@ -578,9 +682,14 @@ static int localizeLinearImpl(const ImageView& small, float scaleToFull, float n
     c.alive = false;
     refineAngle(small, c, prof, profCap);
     refineComp(small, noiseSigma, P, c, prof, profCap);
+    if (c.nEdges >= P.minEdges && detail::g_linearAxis) refineAxis(small, c, prof, profCap);
     // a barcode has many alternating edges along the scan direction; single step edges
     // (label borders, shelf edges) and short texture do not
     const float len = c.uhi - c.ulo, hgt = c.vhi - c.vlo;
+    if (detail::g_linearDebug)
+      std::printf("lin refined %d th %.1f len %.0f hgt %.0f edges %d score %.2f c (%.0f,%.0f)\n", best, c.theta * 57.3f, len,
+                  hgt, c.nEdges, c.score, (c.cx + std::cos(c.theta) * 0.5f * (c.ulo + c.uhi) - std::sin(c.theta) * 0.5f * (c.vlo + c.vhi)) * scaleToFull,
+                  (c.cy + std::sin(c.theta) * 0.5f * (c.ulo + c.uhi) + std::cos(c.theta) * 0.5f * (c.vlo + c.vhi)) * scaleToFull);
     if (c.nEdges < P.minEdges || len < 8 || hgt < 3) {
       c.count = 0;
       continue;

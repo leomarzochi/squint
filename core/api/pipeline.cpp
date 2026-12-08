@@ -161,10 +161,13 @@ void resultFromCrop(DecodeResult& r, const Box& b, float scale) {
 
 // ---- decoders --------------------------------------------------------------------------------
 DecodeResult runC128(Ctx& x, const ImageView& img, const Candidate& c, int level, const uint8_t* mask, bool rawFrame,
-                     Code128Info* info, bool* gs1, bool inverted = false, Code128Resume* resume = nullptr) {
+                     Code128Info* info, bool* gs1, bool inverted = false, Code128Resume* resume = nullptr,
+                     Code128Accum* accum = nullptr) {
   Code128Options o;
   o.level = level;
   o.resume = resume;
+  o.accum = accum;
+  o.accumFrame = x.seq;
   o.invertPolarity = inverted;
   o.noiseSigma = rawFrame ? x.noiseFull : 0.f;
   o.gs1Prefix = false;  // zxing-compatible text (GS1 flagged in se_result.flags)
@@ -496,6 +499,17 @@ C1Resume* c1Slot(const Ctx& x, const Item& it) {
   return &s;
 }
 
+// Cross-frame Code 128 vote slot of a tracked live item (null: still / untracked). Votes older than
+// kC1ResumeFrames frames or of another track id are dropped (agent W).
+Code128Accum* c128AccSlot(const Ctx& x, const Item& it) {
+  if (x.still || !x.useTracker || it.track < 0 || it.cls != 1) return nullptr;
+  C128Acc& s = x.e->c128Acc[it.track];
+  const int id = x.e->tracker.at(it.track).id;
+  if (s.trackId != id || x.seq - s.seq > kC1ResumeFrames) s.acc.reset(), s.trackId = id;
+  s.seq = x.seq;
+  return &s.acc;
+}
+
 // Unfinished chunked level 1 on this item's track.
 bool c1Pending(const Ctx& x, const Item& it) {
   if (x.still || !x.useTracker || it.track < 0 || it.cls != 1) return false;
@@ -520,7 +534,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
   switch (step) {
     case kC0Raw: {
       Code128Info info;
-      *r = runC128(x, x.frame, it.c, 0, glareFor(x), true, &info, &gs1);
+      *r = runC128(x, x.frame, it.c, 0, glareFor(x), true, &info, &gs1, false, nullptr, c128AccSlot(x, it));
       it.c128LinesTried = info.linesTried;
       it.c128L1Worth = estimateLevel1Worth(info);
       it.c128Anchored = info.bestAnchored;
@@ -909,6 +923,25 @@ struct CandSet {
   }
 };
 
+// Code 128 fallback dedupe helpers (agent W): scan directions within 10 deg (mod pi); point inside a
+// 1D candidate's oriented rect (from its quad, the scan direction = angleRad).
+bool c128SameDirection(float a, float b) {
+  float d = std::fmod(std::fabs(a - b), 3.14159265f);
+  if (d > 1.5707963f) d = 3.14159265f - d;
+  return d < 0.1745f;
+}
+bool c128RectContains(const Candidate& k, PointF p) {
+  const PointF c = quadCenter(k.quad);
+  const float dx = std::cos(k.angleRad), dy = std::sin(k.angleRad);
+  float ulo = 1e30f, uhi = -1e30f, vlo = 1e30f, vhi = -1e30f;
+  for (const PointF& q : k.quad.p) {
+    const float u = (q.x - c.x) * dx + (q.y - c.y) * dy, v = -(q.x - c.x) * dy + (q.y - c.y) * dx;
+    ulo = std::min(ulo, u), uhi = std::max(uhi, u), vlo = std::min(vlo, v), vhi = std::max(vhi, v);
+  }
+  const float u = (p.x - c.x) * dx + (p.y - c.y) * dy, v = -(p.x - c.x) * dy + (p.y - c.y) * dx;
+  return u > ulo && u < uhi && v > vlo && v < vhi;
+}
+
 // Fallback localizers (phase 3, after the main cascade read nothing), status/H.md §3:
 //  - Code 128 at full resolution when the frame was localized on the 1/2 downsample (small modules
 //    vanish there); candidates that coincide with an earlier one are dropped.
@@ -928,8 +961,12 @@ int localizeFallback(Ctx& x, CandSet* out) {
       uint8_t* scr = static_cast<uint8_t*>(A.alloc(bytes));
       if (scr) {
         const double t0 = schedNowMs();
-        const int n = localizeLinear(x.frame, 1.f, x.noiseFull, tmp, 8, scr, bytes);
+        // noise: the 1/2 localizer's value (noiseFull / 2). noiseFull assumes white noise (4x4 box / 4);
+        // denoised phone frames have correlated noise, ~3-8x lower at full res: with noiseFull the
+        // energy gate dropped real short-bar codes (agent W, Hard_angle clip)
+        const int n = localizeLinear(x.frame, 1.f, 0.5f * x.noiseFull, tmp, 8, scr, bytes);
         e->cost.update(Stage::LocLinear, schedNowMs() - t0, kpx);
+        if (g_prof.verbose) std::fprintf(stderr, "seq %u fallback loc noise %.2f n %d\n", x.seq, x.noiseFull, n);
         for (int i = 0; i < n; ++i) {
           const PointF c = quadCenter(tmp[i].quad);
           bool dup = false;
@@ -938,6 +975,10 @@ int localizeFallback(Ctx& x, CandSet* out) {
             const PointF d = quadCenter(out->c[k].quad);
             dup = std::hypot(c.x - d.x, c.y - d.y) < 12.f &&
                   std::fabs(tmp[i].moduleEstimatePx - out->c[k].moduleEstimatePx) < 1.f;
+            // same structure seen at 1/2 (e.g. a text block): centre inside that candidate's rect, same
+            // direction. Only 2 fallback candidates get decoded: keep the slots for new ones (agent W)
+            if (!dup && c128SameDirection(out->c[k].angleRad, tmp[i].angleRad))
+              dup = c128RectContains(out->c[k], c);
           }
           if (!dup) out->add(tmp[i], false);
         }
@@ -1106,6 +1147,7 @@ bool init(se_engine* e) {
   e->adaptive.reset(e->tier);
   e->tracker.reset();
   for (C1Resume& s : e->c1Resume) s = C1Resume{};
+  for (C128Acc& s : e->c128Acc) s.trackId = -1, s.acc.reset();
   e->confirmer.reset();
   for (WeakRead& w : e->weak) w = WeakRead{};
   e->history.reset();
@@ -1221,6 +1263,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
     if (std::memcmp(key, e->roiKey, sizeof key) != 0) {
       e->tracker.reset();
       for (C1Resume& s : e->c1Resume) s = C1Resume{};
+  for (C128Acc& s : e->c128Acc) s.trackId = -1, s.acc.reset();
       e->history.reset();
       std::memcpy(e->roiKey, key, sizeof key);
     }

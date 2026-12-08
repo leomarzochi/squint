@@ -42,6 +42,8 @@ int localizeLinear(const ImageView& small, float scaleToFull, float noiseSigma, 
                    uint8_t* scratch, size_t scratchBytes, const LinearLocalizerParams* params = nullptr);
 
 namespace detail {
+extern int g_linearDebug;
+extern int g_linearAxis;  // test-only A/B: 0 disables the sheared-code axis fit (agent W)  // test/debug only: print components and refinements
 // Per-8x8-cell structure tensor sums (Sobel). Exposed for SIMD/scalar parity tests.
 // cells: 3 * cw * ch int32 laid out as [sxx, sxy, syy] per cell, cw = ceil(w/8), ch = ceil(h/8).
 void cellTensorsScalar(const ImageView& img, int32_t* cells);

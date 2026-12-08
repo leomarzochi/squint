@@ -29,6 +29,16 @@ glare part of P4.4).
   `timeUp()` polled between them. A cut-off call returns `OutOfBudget` (`Code128Info::suspended`) and the next call
   continues (the edge line, ~0.15 ms, is re-run). On the same frame the result equals one uninterrupted call
   (`bench_decode1d l1chunk`: 0 mismatches); on a later frame a run in progress is re-aligned on its scanline's edges.
+- **Notch pruning (agent W):** a narrow element (< 1.5 modules) whose luminance never reaches its side of the local
+  mid level (a speck or metallic sparkle inside a bar or space) is removed together with its two edges before the beam
+  search. This works for either polarity.
+- **Cross-frame accumulation (agent W):** with `Code128Options::accum` (`Code128Accum`, caller-owned, one per live
+  track), a call that reads nothing adds its anchored partial reads to the accumulator as per-frame best symbols per
+  index from the start and from the stop, together with a length estimate. A read is accepted when every position has
+  a decisive symbol seen in at least 3 frames, and the start code and length are each seen in at least 2 frames. The
+  checksum only verifies the result and never selects it. Confidence is 0.6, so the live 2-frame confirmation still
+  applies. `mixedPolarity` (anchors of either polarity) is available but off by default. Reads with an empty payload
+  are rejected.
 - **Inverted codes:** `Code128Options::invertPolarity` negates each sampled profile (light bars on dark).
 - **Cost (native Mac):** 0.07–0.2 ms per candidate for a clean read at level 0, 1–4 ms when level 0 fails on a
   hard frame, and 3–6 ms at level 1. `timeUp()` is polled between scanlines (and between level-1 chunks).

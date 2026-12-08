@@ -90,6 +90,13 @@ bool Pipeline::runCandidate(const ImageView& full, const Candidate& c, const uin
   // emulate the cascade: level 0, then (if cascadeMax >= 1) level 1
   const double t0 = nowMs();
   Code128Options o = opt;
+  if (o.accum && getenv("ACCXY")) {  // test: only the candidate near ACCXY=x,y feeds the accumulator
+    float ax = 0, ay = 0;
+    sscanf(getenv("ACCXY"), "%f,%f", &ax, &ay);
+    float cx = 0, cy = 0;
+    for (const PointF& q : c.quad.p) cx += 0.25f * q.x, cy += 0.25f * q.y;
+    if (std::hypot(cx - ax, cy - ay) > 60.f) o.accum = nullptr;
+  }
   DecodeResult r;
   for (int lv = opt.level; lv <= cascadeMax; ++lv) {
     o.level = lv;
@@ -132,7 +139,7 @@ bool Pipeline::runE2E(const ImageView& full, const uint8_t* mask, std::string* t
   if (!ok && minLocalizeWidth > 0 && sv.w < minLocalizeWidth) {
     Candidate c2[8];
     const double t1 = nowMs();
-    const int n2 = localizeLinear(full, 1.f, estimateNoise(full), c2, std::min(8, maxCandidates), locScratch.data(),
+    const int n2 = localizeLinear(full, 1.f, getenv("FBNOISE") ? float(atof(getenv("FBNOISE"))) : estimateNoise(full), c2, std::min(8, maxCandidates), locScratch.data(),
                                   locScratch.size());
     tLocalize += nowMs() - t1;
     auto centre = [](const Candidate& c, float* x, float* y) {
@@ -150,6 +157,8 @@ bool Pipeline::runE2E(const ImageView& full, const uint8_t* mask, std::string* t
       }
       if (dup) continue;
       ok = runCandidate(full, c2[i], mask, text, info);
+      if (getenv("CANDDBG"))
+        std::printf("  fb cand %d c (%.0f,%.0f) a %.2f m %.2f ok %d\n", i, x, y, c2[i].angleRad, c2[i].moduleEstimatePx, int(ok));
       td += tDecode;
     }
   }

@@ -510,10 +510,37 @@ static int cmdL1Fixtures() {
 
 int main(int argc, char** argv) {
   const char* cmd = argc > 1 ? argv[1] : "rates";
+  if (getenv("NOTCH")) detail::g_c128Notch = atoi(getenv("NOTCH"));
+  if (getenv("AXIS")) detail::g_linearAxis = atoi(getenv("AXIS"));
+  if (getenv("STOPCHECK")) detail::g_stitchStopCheck = atoi(getenv("STOPCHECK"));
   if (!std::strcmp(cmd, "rates"))
     return cmdRates(argc > 2 ? std::atoi(argv[2]) : 100, argc > 3 ? std::atoi(argv[3]) != 0 : true,
                     argc > 4 ? argv[4] : nullptr, argc > 5 ? std::atoi(argv[5]) : 1);
   if (!std::strcmp(cmd, "neg")) return cmdNeg(argc > 2 ? std::atoi(argv[2]) : 2000, argc > 3 ? std::atoi(argv[3]) : 1);
+  if (!std::strcmp(cmd, "negq")) {  // negq [n] [seed0]: the unit test's negative set, prints false reads
+    Pipeline pl;
+    const int W = 1280, H = 720;
+    std::vector<uint8_t> img(size_t(W) * H);
+    const int N = argc > 2 ? atoi(argv[2]) : 200;
+    const uint32_t s0 = argc > 3 ? uint32_t(atoi(argv[3])) : 50000u;
+    int fr = 0;
+    for (int i = 0; i < N; ++i) {
+      const int kind = i % 4;
+      Quad q = renderNegative(kind, s0 + uint32_t(i), W, H, img.data(), W);
+      ImageView v{img.data(), W, H, W};
+      std::string got;
+      Code128Info inf;
+      if (pl.runE2E(v, nullptr, &got, &inf)) ++fr, std::printf("FALSE e2e i=%d kind=%d got=%s path=%d\n", i, kind, got.c_str(), inf.acceptPath);
+      if (kind >= 2) {
+        Candidate c;
+        c.quad = q;
+        c.angleRad = std::atan2(q.p[1].y - q.p[0].y, q.p[1].x - q.p[0].x);
+        if (pl.runCandidate(v, c, nullptr, &got, &inf)) ++fr, std::printf("FALSE cand i=%d kind=%d got=%s path=%d\n", i, kind, got.c_str(), inf.acceptPath);
+      }
+    }
+    std::printf("false %d\n", fr);
+    return 0;
+  }
   if (!std::strcmp(cmd, "timing")) return cmdTiming();
   if (!std::strcmp(cmd, "l1fixtures")) return cmdL1Fixtures();
   if (!std::strcmp(cmd, "l1chunk")) return cmdL1Chunk(argc > 2 ? std::atoi(argv[2]) : 10);
@@ -524,20 +551,22 @@ int main(int argc, char** argv) {
     if (!readPGM(argv[2], &fr)) return 1;
     Frame s;
     downsample2x(fr.view(), &s);
-    ImageView sv = s.view();
+    const bool fullRes = getenv("FULL") != nullptr;
+    ImageView sv = fullRes ? fr.view() : s.view();
+    detail::g_linearDebug = getenv("LDBG") ? atoi(getenv("LDBG")) : 0;
     LinearLocalizerParams lp;
     if (argc > 3) lp.energyNoiseK = float(atof(argv[3]));
     if (argc > 4) lp.minCoherence = float(atof(argv[4]));
     std::vector<uint8_t> scr(localizeLinearScratchBytes(sv.w, sv.h));
     Candidate c[8];
-    const float sg = estimateNoise(sv);
-    const int n = localizeLinear(sv, 2.f, sg, c, 8, scr.data(), scr.size(), &lp);
+    const float sg = getenv("NOISE") ? float(atof(getenv("NOISE"))) : estimateNoise(sv);
+    const int n = localizeLinear(sv, fullRes ? 1.f : 2.f, sg, c, 8, scr.data(), scr.size(), &lp);
     std::printf("noise %.2f cands %d\n", sg, n);
     for (int i = 0; i < n; ++i)
       std::printf("  ang %.1f len %.0f m %.2f s %.2f c=(%.0f,%.0f)\n", c[i].angleRad * 57.3f,
                   std::hypot(c[i].quad.p[1].x - c[i].quad.p[0].x, c[i].quad.p[1].y - c[i].quad.p[0].y),
-                  c[i].moduleEstimatePx, c[i].score, 0.25f * (c[i].quad.p[0].x + c[i].quad.p[2].x) * 2,
-                  0.25f * (c[i].quad.p[0].y + c[i].quad.p[2].y) * 2);
+                  c[i].moduleEstimatePx, c[i].score, 0.5f * (c[i].quad.p[0].x + c[i].quad.p[2].x),
+                  0.5f * (c[i].quad.p[0].y + c[i].quad.p[2].y));
     return 0;
   }
   if (!std::strcmp(cmd, "l1worth")) {  // l1worth [n]: estimateLevel1Worth vs level-1 outcome (GT candidates)
@@ -669,14 +698,18 @@ int main(int argc, char** argv) {
   if (!std::strcmp(cmd, "e2efile")) {  // e2efile <pgm>... : e2e read per file (DBG=1 decoder diagnostics)
     detail::g_code128Debug = getenv("DBG") ? atoi(getenv("DBG")) : 0;
     Pipeline pl;
-    pl.minLocalizeWidth = 480;
+    pl.minLocalizeWidth = getenv("MINLW") ? atoi(getenv("MINLW")) : 480;
     pl.cascadeMax = getenv("CASC") ? atoi(getenv("CASC")) : 1;
+    detail::g_linearDebug = getenv("LDBG") ? atoi(getenv("LDBG")) : 0;
+    static Code128Accum acc;
+    if (getenv("ACCXY")) pl.opt.accum = &acc;
     for (int a = 2; a < argc; ++a) {
       Frame fr;
       if (!readPGM(argv[a], &fr)) continue;
       ImageView v = fr.view();
       std::string got;
       Code128Info inf;
+      pl.opt.accumFrame = uint32_t(a);
       const bool ok = pl.runE2E(v, nullptr, &got, &inf);
       std::printf("%s ok=%d got=%s path=%d full=%d strict=%d\n", argv[a], ok, got.c_str(), inf.acceptPath, inf.linesFull,
                   int(inf.strict));
@@ -692,11 +725,14 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 4; ++k) c.quad.p[k] = {float(std::atof(argv[5 + 2 * k])), float(std::atof(argv[6 + 2 * k]))};
     detail::g_code128Debug = getenv("DBG") ? atoi(getenv("DBG")) : 1;
     Pipeline pl;
+    if (getenv("INV")) pl.opt.invertPolarity = true;
+    if (getenv("LEVEL")) pl.opt.level = atoi(getenv("LEVEL"));
+    pl.cascadeMax = getenv("CASC") ? atoi(getenv("CASC")) : pl.opt.level;
     std::string got;
     ImageView v = fr.view();
     std::vector<uint8_t> mask;
     makeGlareMask(v, &mask);
-    const bool ok = pl.runCandidate(v, c, mask.data(), &got);
+    const bool ok = pl.runCandidate(v, c, getenv("NOMASK") ? nullptr : mask.data(), &got);
     std::printf("ok=%d got=%s\n", ok, got.c_str());
     return 0;
   }
