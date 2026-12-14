@@ -83,7 +83,7 @@ The authoritative types are `js/src/types.ts` and `js/src/scanner.ts`. Differenc
 - **`ScannerConfig.resolution?: 720 | 1080`** (default 720) sets the camera request and the processing size.
 - **`ScannerConfig.power?: PowerOptions`**: `maxFps` (default 20 on phones and tablets, 30 elsewhere, 0 = uncapped), `idleFps` (8, 0 = no duty cycling), `idleAfterMs` (1000), `hiddenGraceMs` (2000), `autoStopMs` (0 = off). See docs/03 "Power". `setConfig({ power })` applies at once.
 - **`resume()`** also reopens a camera that was stopped by the page being hidden or by the auto-stop.
-- **New event `power`**: `PowerState` = `{ state: 'running' | 'paused' | 'suspended', reason: 'user' | 'hidden' | 'idle-timeout' | null }`.
+- **New event `power`**: `PowerState` = `{ state: 'running' | 'paused' | 'suspended', reason: 'user' | 'hidden' | 'idle-timeout' | 'camera-lost' | null }`.
 - **`Telemetry` additions:** `framePath`, `acquireMs: { main, worker }` and `engineMs` (means per frame since the previous telemetry event), `latencyMs` (frame arrival to answer on the main thread), `ttfrMs` (from the `attach()` call to the first result, `null` until then), `processSize`, `duty`, `rateFps`, `throttledFrames` and `paused`. `droppedFrames` now includes frames the worker dropped on the `worker-mstp` path. `ingestPath` can also be `rgba-engine`, `y-plane-resized` or `webgl`.
 - **Other exports:** `selectFramePaths`, `processingSize` and `FRAME_PATH_ORDER`.
 - **Worker protocol:** main→worker `track` (`{ track, timeOrigin }`, the track is transferred) and `trackStop`. Worker→main `trackState` (`{ ok, error? }`). `ready.workerCaps` = `{ mstp, videoFrame, webgl2 }`. `FrameMsg` gains `acquireMs` and `path`. `ProcessedMsg` gains `ts` (main-thread clock) and `holdMs` (the rate cap). `EngineConfig` gains `rate` and `resolution`. `WorkerTelemetry` gains `timing`, `processSize`, `duty`, `rateFps`, `workerDropped` and `workerThrottled`.
@@ -100,7 +100,7 @@ The authoritative types are `js/src/types.ts` and `js/src/scanner.ts`. Differenc
 - When `beep` and `vibrate` are both off, there is no AudioContext, no timer and no allocation per result.
 
 ## Error codes (`ScanError.code`)
-`camera-denied`, `camera-not-found`, `camera-in-use`, `wasm-load-failed`, `unsupported-browser`, `worker-crashed` (the worker is restarted automatically once), and `invalid-config` (added by B: an empty or non-v1 symbology list, or a non-normalized ROI). `ScanError` also has a `recoverable` flag.
+`camera-denied`, `camera-not-found`, `camera-in-use`, `wasm-load-failed`, `unsupported-browser`, `worker-crashed` (the worker is restarted automatically once), `invalid-config` (added by B: an empty or non-v1 symbology list, or a non-normalized ROI), and `camera-lost`. The camera controller watches the video track: `ended` (camera unplugged) and a permission change to `denied` are fatal, so the scanner emits a recoverable `error` and suspends with reason `camera-lost` (`resume()` reopens the camera); a `mute` longer than 3 s emits a non-fatal `error` and is cancelled by `unmute`. `ScanError` also has a `recoverable` flag.
 
 ## Worker protocol (`js/src/protocol.ts`)
 | Direction | Message | Payload |

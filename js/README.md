@@ -41,6 +41,8 @@ See `docs/08-public-api.md` in the repository for the full API (events, telemetr
 
 ## Serving the engine files
 
+Framework setup (Vite, Webpack 5, Next.js), COOP/COEP and CSP are covered in the [integration guide](../docs/10-integration-guide.md).
+
 By default the worker and the engine files are loaded from the directory of the package's `index.js` (`new URL('./', import.meta.url)`). This works out of the box with bundlers that keep `import.meta.url` (Vite, webpack 5, Rollup, esbuild with ESM output) as long as the `.wasm` files are emitted next to the bundle.
 
 If your bundler does not copy them, copy the package's `dist/` directory yourself (the worker imports its chunks and backends by relative path, so keep the layout) and point the scanner at it:

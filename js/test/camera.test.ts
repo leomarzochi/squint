@@ -3,6 +3,7 @@ import {
   buildVideoConstraints, CameraController, computeAdvancedConstraints, FocusKicker, LowLightController,
   mapGetUserMediaError, pickRearDevice, rankRearDevices, scoreDeviceLabel,
 } from '../src/camera';
+import { framePointToVideoNorm } from '../src/scanner';
 
 const dev = (deviceId: string, label: string) => ({ deviceId, label, kind: 'videoinput' });
 
@@ -226,5 +227,59 @@ describe('FocusKicker', () => {
     const d = new FocusKicker();
     d.update(c, 0);
     expect(d.update(c, 700)).toBeNull();
+  });
+});
+
+describe('camera loss', () => {
+  const mk = () => {
+    const t = Object.assign(new EventTarget(), { label: 'cam', muted: false, stop: vi.fn(), getSettings: () => ({}), getCapabilities: () => ({}), applyConstraints: async () => {} });
+    const stream = { getVideoTracks: () => [t], getTracks: () => [t] } as unknown as MediaStream;
+    let permCb: (() => void) | null = null;
+    const perm = { state: 'granted', set onchange(f: (() => void) | null) { permCb = f; }, get onchange() { return permCb; } };
+    const timers: Array<() => void> = [];
+    const cam = new CameraController({ permissions: { query: async () => perm as never }, setTimeout: (fn) => timers.push(fn) });
+    const lost: Array<[string, boolean]> = [];
+    cam.onLost = (e, fatal) => lost.push([e.code, fatal]);
+    return { t, stream, cam, perm, lost, timers, fire: () => permCb?.() };
+  };
+  it('ended: fatal, stream stopped, restart works', async () => {
+    const { t, stream, cam, lost } = mk();
+    await cam.useStream(stream);
+    t.dispatchEvent(new Event('ended'));
+    expect(lost).toEqual([['camera-lost', true]]);
+    expect(cam.stream).toBeNull();
+    await cam.useStream(stream);
+    t.dispatchEvent(new Event('ended'));
+    expect(lost).toHaveLength(2);
+  });
+  it('mute: only reported if it lasts; unmute cancels', async () => {
+    const { t, stream, cam, lost, timers } = mk();
+    await cam.useStream(stream);
+    t.muted = true; t.dispatchEvent(new Event('mute'));
+    t.muted = false; t.dispatchEvent(new Event('unmute'));
+    timers.forEach((f) => f());
+    expect(lost).toEqual([]);
+    t.muted = true; t.dispatchEvent(new Event('mute'));
+    timers.at(-1)!();
+    expect(lost).toEqual([['camera-lost', false]]);
+    expect(cam.stream).toBe(stream);
+  });
+  it('permission revoked: camera-denied, fatal; stop() detaches listeners', async () => {
+    const { t, stream, cam, perm, lost, fire } = mk();
+    await cam.useStream(stream);
+    await Promise.resolve();
+    perm.state = 'denied'; fire();
+    expect(lost).toEqual([['camera-denied', true]]);
+    lost.length = 0;
+    t.dispatchEvent(new Event('ended'));
+    expect(lost).toEqual([]);
+  });
+});
+
+describe('focus kick orientation', () => {
+  it('maps landscape frame point onto a portrait video (iOS), identity otherwise', () => {
+    expect(framePointToVideoNorm({ x: 320, y: 90 }, 1280, 720, 720, 1280)).toEqual({ x: 0.875, y: 0.25 });
+    expect(framePointToVideoNorm({ x: 320, y: 90 }, 1280, 720, 1280, 720)).toEqual({ x: 0.25, y: 0.125 });
+    expect(framePointToVideoNorm({ x: 320, y: 90 }, 1280, 720)).toEqual({ x: 0.25, y: 0.125 });
   });
 });

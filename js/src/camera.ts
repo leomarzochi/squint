@@ -298,6 +298,8 @@ export interface CameraDeps {
   storage?: StorageLike;
   log?: (...a: unknown[]) => void;
   setTimeout?: (fn: () => void, ms: number) => unknown;
+  /** Defaults to navigator.permissions (camera permission revoke watch). */
+  permissions?: { query(d: { name: string }): Promise<{ state: string; onchange: ((e: unknown) => void) | null }> };
 }
 
 const DEVICE_KEY = 'wse.cameraId';
@@ -309,6 +311,10 @@ export class CameraController {
   private shortSide: number | undefined;
   private md: Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'> | undefined;
   private log: (...a: unknown[]) => void;
+  /** Camera unplugged / permission revoked / muted for > MUTE_GRACE_MS. `fatal` = track ended or denied: stream is stopped. */
+  onLost: ((e: ScanError, fatal: boolean) => void) | undefined;
+  static readonly MUTE_GRACE_MS = 3000;
+  private unwatch: (() => void) | null = null;
 
   constructor(private deps: CameraDeps = {}) {
     this.md = deps.mediaDevices ?? (globalThis as { navigator?: Navigator }).navigator?.mediaDevices;
@@ -336,7 +342,40 @@ export class CameraController {
     this.stop();
     this.stream = stream;
     this.deviceLabel = this.track?.label ?? '';
+    this.watch();
     await this.applyDefaults();
+  }
+
+  /** ended (unplug, revoke) is fatal; mute is only reported if it lasts; permission 'denied' is fatal. */
+  private watch(): void {
+    this.unwatch?.();
+    const t = this.track;
+    if (!t) return;
+    const st = this.deps.setTimeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    let muteGen = 0;
+    const lost = (code: ScanErrorCode, msg: string, fatal: boolean) => {
+      if (fatal) this.stop();
+      this.onLost?.(new ScanError(code, msg, true), fatal);
+    };
+    const onEnded = () => lost('camera-lost', 'camera track ended (unplugged or stopped)', true);
+    const onMute = () => { const g = ++muteGen; st(() => { if (g === muteGen && t.muted) lost('camera-lost', 'camera muted', false); }, CameraController.MUTE_GRACE_MS); };
+    const onUnmute = () => { muteGen++; };
+    t.addEventListener?.('ended', onEnded);
+    t.addEventListener?.('mute', onMute);
+    t.addEventListener?.('unmute', onUnmute);
+    let perm: { onchange: ((e: unknown) => void) | null } | null = null;
+    const pm = this.deps.permissions ?? ((globalThis as { navigator?: { permissions?: unknown } }).navigator?.permissions as CameraDeps['permissions']);
+    void pm?.query({ name: 'camera' }).then((p) => {
+      if (this.track !== t) return;
+      perm = p;
+      p.onchange = () => { if (p.state === 'denied') lost('camera-denied', 'camera permission revoked', true); };
+    }).catch(() => {});
+    this.unwatch = () => {
+      muteGen++;
+      t.removeEventListener?.('ended', onEnded); t.removeEventListener?.('mute', onMute); t.removeEventListener?.('unmute', onUnmute);
+      if (perm) perm.onchange = null;
+      this.unwatch = null;
+    };
   }
 
   async start(opts: { tier: Tier; deviceId?: string; resolution?: number }): Promise<MediaStream> {
@@ -356,6 +395,7 @@ export class CameraController {
       await this.reselectRear(opts.tier);
     }
     this.deviceLabel = this.track?.label ?? '';
+    this.watch();
     const id = (this.settings.deviceId as string | undefined) ?? '';
     if (id) this.writeCache(id);
     this.log('camera', { label: this.deviceLabel, deviceId: id, settings: this.settings });
@@ -450,6 +490,7 @@ export class CameraController {
   }
 
   stop(): void {
+    this.unwatch?.();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
   }

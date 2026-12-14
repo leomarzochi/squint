@@ -84,6 +84,11 @@ export function resolveEngineConfig(c: ScannerConfig, tier: Tier = 'low'): Engin
   };
 }
 
+/** Frame pixel point -> 0..1 in the video/sensor orientation (iOS: landscape frame under a portrait video = 90 deg cw, as in toScanResult). */
+export function framePointToVideoNorm(c: { x: number; y: number }, fw: number, fh: number, vw = 0, vh = 0): { x: number; y: number } {
+  return vw && vh && fw > fh !== vw > vh ? { x: 1 - c.y / fh, y: c.x / fw } : { x: c.x / fw, y: c.y / fh };
+}
+
 export function toScanResult(r: WireResult, timestamp: number, vw = 0, vh = 0): ScanResult {
   const q = r.quad, fw = r.fw ?? 0, fh = r.fh ?? 0;
   // iOS frames carry no rotation: a landscape frame under a portrait <video> is turned 90 deg cw, then scaled to video pixels
@@ -188,6 +193,10 @@ class ScannerImpl implements Scanner {
     this.beeper.on = cfg.beep === true;
     this.beeper.vibrate = cfg.vibrate === true;
     this.camera = new CameraController({ log: (...a) => console.info('[web-scan-engine]', ...a) });
+    this.camera.onLost = (e, fatal) => {
+      this.emit('error', e);
+      if (fatal) this.suspend('camera-lost'); // resume() reopens the camera
+    };
     this.info = { variant, variantReason, tier: 'low', benchMs: -1, version: '', backend: cfg.backend ?? 'se', caps, frameSource: null };
   }
 
@@ -629,7 +638,7 @@ class ScannerImpl implements Scanner {
     }
     const cc = lt.t.candidateCenter;
     const fw = lt.t.frameWidth ?? 0, fh = lt.t.frameHeight ?? 0;
-    const cand = cc && fw && fh ? { x: cc.x / fw, y: cc.y / fh } : null;
+    const cand = cc && fw && fh ? framePointToVideoNorm(cc, fw, fh, this.video?.videoWidth ?? 0, this.video?.videoHeight ?? 0) : null;
     const kick = this.kicker.update({ candidate: cand, sharpness: lt.t.sharpness }, now);
     if (kick) await this.camera.focusKick(kick);
   }

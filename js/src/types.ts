@@ -74,7 +74,7 @@ export interface PowerOptions {
   autoStopMs?: number;
 }
 
-export type PowerReason = 'user' | 'hidden' | 'idle-timeout';
+export type PowerReason = 'user' | 'hidden' | 'idle-timeout' | 'camera-lost';
 export interface PowerState {
   /** running: processing; paused: camera on, no processing; suspended: camera stopped. */
   state: 'running' | 'paused' | 'suspended';
@@ -167,7 +167,7 @@ export interface Telemetry {
 export type ScanErrorCode =
   | 'camera-denied' | 'camera-not-found' | 'camera-in-use'
   | 'wasm-load-failed' | 'unsupported-browser' | 'worker-crashed'
-  | 'invalid-config';
+  | 'invalid-config' | 'camera-lost';
 
 export class ScanError extends Error {
   readonly code: ScanErrorCode;
