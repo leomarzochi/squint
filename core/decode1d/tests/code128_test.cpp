@@ -583,6 +583,36 @@ TEST_CASE("code128 accumulator: no read from a stop-less pattern") {
   CHECK(reads[1] == 0);
 }
 
+// Soak seed 20261208 clip 2549 with the polarity-flip rectify path on (agent C's soak: wrong read, path 4):
+// the accumulator took N from a checksum-failed structure seen on ONE scanline per frame (last symbol +
+// quiet zone read as a stop). That N vote now needs >= 2 scanlines; before, frame 3 of these read
+// "\xb8WM%Z@ZR". Candidate = the live pipeline's on this clip.
+TEST_CASE("code128 accumulator, rectify on: no N vote from a one-line checksum-failed structure") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode1d/soak";
+  Candidate c;
+  const float cx = 270.1f, cy = 140.8f, a = -0.363f, hu = 250.5f, hv = 78.f;
+  const float dx = std::cos(a), dy = std::sin(a);
+  const float us[4] = {-hu, hu, hu, -hu}, vs[4] = {-hv, -hv, hv, hv};
+  for (int k = 0; k < 4; ++k) c.quad.p[k] = {cx + dx * us[k] - dy * vs[k], cy + dy * us[k] + dx * vs[k]};
+  c.angleRad = a;
+  c.moduleEstimatePx = 3.64f;
+  Code128Options o;
+  std::vector<uint8_t> s(decodeCode128ScratchBytes(o));
+  Code128Accum acc;
+  o.accum = &acc;
+  detail::g_c128Rectify = 1;
+  int reads = 0;
+  const char* files[] = {"c2549_seed20261208_f03.pgm", "c2549_seed20261208_f18.pgm", "c2549_seed20261208_f20.pgm"};
+  for (int f = 0; f < 3; ++f) {
+    Frame fr;
+    REQUIRE(readPGM((dir + "/" + files[f]).c_str(), &fr));
+    o.accumFrame = uint32_t(f + 1);
+    reads += decodeCode128(fr.view(), c, o, nullptr, s.data(), s.size()).status == Status::Ok;
+  }
+  detail::g_c128Rectify = 0;
+  CHECK(reads == 0);
+}
+
 // Accumulator erasure (acceptPath 5): one position never decided across frames (glare polarity flip on
 // real foil labels). The checksum solves it when the solved symbol was that position's best in >= 2
 // frames. Bad-check variant: the solved symbol was never seen there -> no read.

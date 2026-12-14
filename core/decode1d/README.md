@@ -44,8 +44,11 @@ glare part of P4.4).
 - **Accept paths** (`Code128Info.acceptPath`): 0 strict, 1 edge estimators agree, 2 stitched votes, 3 model-based,
   4 cross-frame accumulator, 5 accumulator erasure solve (one unreadable position is solved from the checksum, flag
   `g_c128Erasure`, on; not yet tested on real clips).
-- **Polarity-flip rectify** (`g_c128Rectify`, off): helps glare, but it produced a wrong read on soak seed 20261208
-  clip 2549, so it stays off.
+- **Polarity-flip rectify** (`g_c128Rectify`, off): helps glare. Its wrong read on soak seed 20261208 clip 2549
+  (an accumulator N vote from a checksum-failed structure on one scanline) is fixed: that vote now needs at least
+  2 scanlines. It stays off because it gains no live read on the real glare clips: the symbol at the polarity flip
+  is consistently misread (Qr_glare 55-55 position 3, "Q" read as symbol 70), and the start code there is
+  ambiguous between A and B.
 - **Inverted codes:** `Code128Options::invertPolarity` negates each sampled profile (light bars on dark).
 - **Cost (native Mac):** 0.07–0.2 ms per candidate for a clean read at level 0, 1–4 ms when level 0 fails on a
   hard frame, and 3–6 ms at level 1. `timeUp()` is polled between scanlines (and between level-1 chunks).

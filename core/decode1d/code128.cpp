@@ -2396,7 +2396,9 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             int ckN = 0;
             for (int k = 2; k <= kC128AccPos; ++k)
               if (__builtin_popcount(ckLines[k]) > __builtin_popcount(ckLines[ckN])) ckN = k;
-            if (ckN > 0 && A.nHist[ckN] < 255) ++A.nHist[ckN];
+            // >= 2 scanlines, like stop anchors (one line's last symbol + quiet zone read as a stop on a
+            // stop-less pattern: soak seed 20261208 clip 2549)
+            if (ckN > 0 && __builtin_popcount(ckLines[ckN]) >= 2 && A.nHist[ckN] < 255) ++A.nHist[ckN];
             if (detail::g_code128Debug && ckN) std::printf(" accN o=%d from checksum-failed structures N=%d\n", o, ckN);
           }
         }
