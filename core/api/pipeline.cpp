@@ -471,7 +471,9 @@ bool zxingRoi(Ctx& x, const Item& it, DecodeResult* r, uint32_t* flags) {
   e->cost.update(Stage::ZxingRoi, schedNowMs() - t0, kpx);
   if (n <= 0) return false;
   for (int i = 0; i < 4; ++i) r->quad.p[i].x += static_cast<float>(b.x0), r->quad.p[i].y += static_cast<float>(b.y0);
-  r->confidence = 0.85f;
+  // Live Code 128: weak (2-frame confirm). zxing can misread a bad-checksum fake into a valid
+  // checksum, the same text on 3 lines of one frame (soak seed 20261208, ~1 per 100k fake frames).
+  r->confidence = (!x.still && r->symbology == Symbology::Code128) ? 0.65f : 0.85f;
   return true;
 }
 
@@ -1475,7 +1477,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       (void)zc;
       for (int i = 0; i < n && !x.stop; ++i) {
         DecodeResult& r = e->scratchResults[i];
-        r.confidence = 0.85f;
+        r.confidence = (!still && r.symbology == Symbology::Code128) ? 0.65f : 0.85f;  // weak: see zxingRoi
         int ti = -1;
         if (x.useTracker) {  // attach to (or start) a track so the fast path picks it up next frame
           Candidate c;

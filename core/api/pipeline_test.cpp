@@ -408,3 +408,35 @@ TEST_CASE("still: se_decode_image results do not depend on image order (no state
   se_destroy(a);
   se_destroy(b);
 }
+
+// Soak seed 20261208 clip 1101 (bad-checksum fake): on f03 zxing (ROI step) reads "1443154910" on 3 lines.
+// Live zxing Code 128 reads are weak (2-frame confirm): f03 then f04 emits nothing; the identical frame
+// twice confirms (shows the zxing path is what reads it).
+TEST_CASE("live: zxing-ROI Code 128 read needs 2-frame confirmation (soak seed 20261208 clip 1101)") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/";
+  se::testh::Frame f3, f4;
+  REQUIRE(se::testh::readPGM((dir + "c1101_seed20261208_f03.pgm").c_str(), &f3));
+  REQUIRE(se::testh::readPGM((dir + "c1101_seed20261208_f04.pgm").c_str(), &f4));
+  for (int same = 0; same < 2; ++same) {
+    se_engine* e = makeEngine(f3.w, f3.h);
+    REQUIRE(e);
+    const se::testh::Frame* seq[2] = {&f3, same ? &f3 : &f4};
+    int got[2];
+    for (int f = 0; f < 2; ++f) {
+      REQUIRE(upload(e, seq[f]->px.data(), seq[f]->w, seq[f]->h));
+      got[f] = se_process_frame(e, seq[f]->w, seq[f]->h, 1000.0 + 33.3 * f, 1e9);  // no deadline: deterministic
+    }
+    INFO("same " << same);
+    CHECK(got[0] == 0);
+    if (same) {
+      int n = 0;
+      const se_result* r = se_results(e, &n);
+      REQUIRE(got[1] == 1);
+      CHECK(r[0].source == se::pipe::kSrcZxingRoi);
+      CHECK(r[0].confidence < 0.7f);
+    } else {
+      CHECK(got[1] == 0);
+    }
+    se_destroy(e);
+  }
+}
