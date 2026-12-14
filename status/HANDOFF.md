@@ -1,44 +1,33 @@
 # Session handoff (read this first in a new session)
 
-Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md.
+Last updated: 2026-12-14. Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (C, M, P, Q, X, Y, Z are the newest).
 
 ## Where things stand
-- **Repo:** github.com/leomarzochi/squint (private), branch main. CI has three jobs (native with clang, wasm, js) and is green up to bfe42ea.
-- **Waves 1–6 are done** (agents A–T): the full pipeline (tracker, scheduler, cascade, glare erasures, QR fusion, int8 ML localizer), the JS wrapper with the fast iOS/WebKit frame path (worker-mstp), power management, still-image baselines against open-source decoders, and the real-clip bench.
-- **Synthetic bench:** zxing 48.9 vs ours 81.2 on the hard buckets, motion-8 84, 0 false reads in 1M frames.
-- **Real iPhone clips** are in bench/web/clips/real, with truth in bench/real/truth.json. Run them with `python3 bench/real/run_real.py`.
-  - Good_code_128 reads.
-  - Hard_angle now reads (fixed by W).
-  - The QR clips (arm, Bent, Foil, pouch) and the Code 128 glare clips (SanDisk / Qr_glare 52-20, 55-55) are still unread. Wrong reads: 0.
+- **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD 33b5219 (pushed). CI has three jobs (native with clang, wasm, js). Its result for 33b5219 was not checked: run `~/.local/bin/gh run list -L1`.
+- **Project:** C++20 core compiled to WASM SIMD (plus a zxing-cpp fallback) that reads QR and Code 128 from camera frames, with a Web Worker JS wrapper. Pipeline: tracker, scheduler, cascade, int8 ML localizer, glare erasure, multi-frame fusion. Scope is in docs/00-v1-scope.md; roadmap in docs/09-roadmap-tasks.md; rules for agents in AGENTS.md.
+- **Gates at 33b5219:** native ctest 13/13, js `npm test` 96/96. WASM simd-st tests were 14/14 earlier; they were not rerun for the final commit. WASM `simd-mt` and scalar variants are only built, not tested.
 
-## Wave 7 (current)
-- **U (done, 9f7688c):** beep or vibrate on an accepted read (js/src/beep.ts), with a demo toggle. The JS wrapper was at its 30 KB budget; the budget is now 35 KB (raised 2026-12-08, 30.1 KB used after the iOS overlay fix).
-- **V (done, bfe42ea):** QR diagnosis. Non-planar geometry (cylinder bend about 1.25 modules, foil warp up to 0.8 module) is the blocker. V's debug-only dumps in qr_decode.cpp and qr_sampler.cpp (g_debug≥3) are uncommitted and will ship with W.
-- **W (Code 128 real-world, see status/W.md):**
-  - Axis refine for sheared codes (linear1d `refineAxis`).
-  - Notch pruning for glare sparkle.
-  - A cross-frame `Code128Accum` vote.
-  - Localizer noise fix.
-  - Gate status is at the bottom of this file. Uncommitted until those gates pass.
+## What the last session did (all committed in 33b5219)
+- **Code 128 false reads (X):** a lone stop anchor no longer yields a read (stitch branch and accumulator). New acceptPath 5 = one-erasure checksum solve inside `Code128Accum`. Soak seed 20261208 fixtures added in core/tests/data/decode1d/soak/. Remaining cause: zxing-ROI false reads, about 1 per 100k fake-Code-128 frames (decision open, see below).
+- **QR (Y, Q, P):** mesh fallback for bent codes (`qr::g_meshFallback`, env `SE_QR_MESH_FALLBACK`), reads the bent crop in stills. Live speed: effort-1 missing-corner search, effort-2 early stop, 2-finder score boost (0.3 to 0.8×timing, capped below triples), pipeline R2 (reserve last top-N slot for a finder-backed QR candidate, live only), R3 (one Sauvola window per frame rotating 20/34/50), qr-deblur re-find decodes only the best candidate. Notes: status/Y.md, Q.md, P.md.
+- **C (Code 128 glare):** polarity-flip rectify path `g_c128Rectify`, default OFF because it caused a wrong read on soak seed 20261208 clip 2549.
+- **iOS outline fix:** worker results carry `fw`/`fh` (display frame size); `toScanResult` in js/src/scanner.ts maps a landscape frame onto a portrait video (rotate plus scale). Needs a phone check.
+- **Budget:** JS wrapper gz limit raised 30 to 35 KB (wrapper is 30.1 KB).
+- **Z:** CI actions bumped to v5, scoreboard refresh, ab_p95 tool, stills suite, baseline JSONs.
+- **M (ML v3, status/M.md):** motion-blur-heavy retrain (ml/localizer/run_v3.sh) FAILED the e2e gate: blur-motion-8px 85.5 to 81.6, contrast-10 and defocus-2 also down; small-1.5px improved 85.5 to 90.8. **v1 stays active.** v3 is built for A/B only with `-DSE_ML_USE_V3` (core/ml/model.h). Next try: fine-tune from v1 fp32 (not v2) with a small plus motion mix, or sweep min_score/min_calib on e2e motion-8.
 
-## Next steps (in order)
-0. Fix the C128 false reads on soak seed 20261208 (see W gate status). Repro frames are in soak-repro/ (untracked).
-1. (Done for W.) Once W is green (ctest, WASM tests, `npm test` in js/, quick A/B vs build/T-native, 200k soak with 0 false reads):
-   - Commit W together with V's debug dumps, and push.
-   - Watch CI: `~/.local/bin/gh run list -L1`.
-   - Rebuild dist with wasm/build.sh.
-   - Add `Hard_angle-2026-12-08T01-08-43-821Z` = code128 `LVQG42389` to truth.json if W has not.
-2. **Next wave candidates:**
-   - **QR non-planar warp mesh** (V's proposal): polarity-independent 2D mesh anchored on traced timing curves, finder rings and the border. Research-sized, opus.
-   - **C128 glare transition symbol:** each Qr_glare clip has exactly one unreadable symbol at the glare edge. Options: a per-symbol erasure plus checksum solve, or a better transition read.
-   - **ML v2:** retrain with motion blur. The motion-8 e2e gate fails, so v2 is inactive (core/ml/model.h).
-   - Refresh the scoreboard "ours" column with the current build (it still uses build G).
-   - Quiet-load p95 recheck after the glare-mask change.
-   - Clip replay for ZBar, jsQR and quagga2.
-   - Bump actions/checkout off Node 20.
-3. **Needs the owner:**
-   - On-device tests: the beep, fps and heat on iPhone and Chrome.
-   - New clips for any new failure cases.
+## Open items (priority order)
+1. **Owner phone tests:** outline fix, QR speed, Code 128 changes, beep/fps/heat. Record 150+ clips on 3 phones. Check simd-mt (needs COOP/COEP) on a phone. Host the demo over HTTPS.
+2. **Rulings needed:** (a) blur-motion-8px p95 +8% from Q's change breaches the 5% gate: accept or revert Q's 2-finder boost. (b) zxing-ROI false-read fix (about 1/100k fake frames).
+3. **Small follow-ups not yet dispatched:**
+   - iOS focus-kick orientation bug (js/, small).
+   - Y mesh once-per-item and skip under glare (glare-small p95 regressed from the mesh).
+   - Docs sync: acceptPath 4/5, accumulator, QR mesh, fw/fh, 35 KB; roadmap boxes P6.1 and P7.1 are stale (tick them).
+   - Deterministic soak mode (soak uses wall time with a 30 ms live budget, so results vary run to run).
+   - JS/docs agent: changelog, model version in `ready`, Next.js/Webpack/CSP guide, camera unplug and permission-revoke handling.
+4. **Hard cases still unsolved:** Foil QR (center logo, thin finder rings), glare QRs, Hard_angle gap vs ZBar (localizer misses, sheared 2.7 px modules), Code 128 clips Qr_glare 52-20 and 55-55 (one symbol at the polarity flip never reads), QR arm/Bent/pouch clips.
+5. **Verify:** WASM simd-st `test_pipeline` 5 ms p90 and `test_api` live Code 128 are load-sensitive: rerun on a quiet machine. Test the mt and scalar WASM variants. Erasure checksum solve (acceptPath 5) is untested on real clips.
+6. Uncommitted scratch `soak-repro/` (frames from the old false-read repro) is not in git; delete or keep as you like.
 
 ## How to work here
 - **Environment:** run this before cmake or emcc:
@@ -47,19 +36,10 @@ Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-ag
   export EMSDK_PYTHON=$HOME/.local/share/uv/python/cpython-3.12-macos-x86_64-none/bin/python3.12
   source ~/emsdk/emsdk_env.sh
   ```
-- **Agents:**
-  - At most 3 in parallel. Use sonnet when quality would be equal, opus for hard algorithms.
-  - Each agent uses its own build/<letter>-* dirs and does no git. The coordinator commits and pushes.
-  - Agent reports stay at most 15 lines, caveman style.
-- **Rules:**
-  - CodeGraph: run `codegraph sync`, then `codegraph explore "<symbols>"`.
-- **Recording clips:** use the demo's record mode (.seclip). See bench/web/CLIP_FORMAT.md.
-
-## W gate status (done 2026-12-08, committed)
-- Native ctest 13/13, WASM simd-st 14/14 with 0 warnings, js npm test 95/95.
-- Quick A/B vs T: reads are identical (83.8%, hard 81.75%), with 0 false reads. p95 is 5–9% higher on several buckets, QR included, although W did not touch QR. Likely tree drift; not isolated. Recheck it.
-- Soak, ours-live 200k (seeds 20261206-07): 0 wrong. fake-c128 30k: 0 wrong.
-- **Open false reads:** seed 20261208 gives 2 wrong (T gives 3), all fake Code 128 with a bad check or no stop. This predates W. **Fix this first in the next wave**: a wrong read is worse than no read.
-- Notch pruning and mixedPolarity exist but are default OFF. Notch gave +5 bench reads but +2 false reads per 100k soak frames.
-- The Qr_glare Code 128 clips are still unread. Each has one symbol at the polarity flip; next idea is a dedicated read of that symbol (local polarity per element plus model fit).
-- dist rebuilt after CI green (afd9551), 2026-12-08.
+- **Build/test:** native `cmake --preset native-release -B build/<you>-native`, then `ctest`. WASM `cmake --preset wasm-simd-st`. JS: `cd js && npm test`. Quick bench: `bench/run.sh --suite quick`; soak: `se-bench --soak`. Dist rebuild: `wasm/build.sh`.
+- **Gates:** no read-rate regression above 2%, no p95 regression above 5% on any bucket, 0 false reads, WASM 0 warnings at -Wall -Wextra, wrapper at most 35 KB gz, each wasm at most 470 KB.
+- **Agents:** at most 3 in parallel. Sonnet when quality is equal, opus for hard algorithms. Each agent uses its own build/<letter>-* dirs and does no git; the coordinator commits and pushes. Reports at most 15 lines, caveman style. Agents can be cut off by usage limits: resume with SendMessage.
+- **Caveats:** soak and live tests use wall time, so run them on a quiet machine (check `uptime`). Another agent's half-built module can break your build: use `-DSE_MODULES`.
+- **iOS facts:** worker-mstp frames are landscape 1280x720 with no VideoFrame.rotation while the `<video>` is portrait; `mapQuad(rotation, flip)` is in js/src/worker-runtime.ts, overlay in js/src/overlay.ts.
+- **Recording clips:** the demo's record mode (.seclip). See bench/web/CLIP_FORMAT.md.
+- **Code 128 flags** (code128.h): `g_stitchStopCheck`, `g_c128Notch` (off), `g_c128Erasure` (on), `g_c128Rectify` (off), `g_c128AcceptHook` (debug). `Code128Info.acceptPath`: 0 strict, 1 edge estimators agree, 2 stitched votes, 3 model-based, 4 cross-frame accumulator, 5 accumulator erasure solve.
