@@ -62,7 +62,7 @@ await scanner.attach(document.querySelector('#camera')!);
 // later: await scanner.destroy();
 ```
 
-The package README is [js/README.md](js/README.md). It covers serving the files, headers and CSP. The full API is in [docs/08-public-api.md](docs/08-public-api.md).
+The package README is [js/README.md](js/README.md). It covers serving the files, headers and CSP. The full API is in [docs/08-public-api.md](docs/08-public-api.md). Framework setup (Vite, Webpack 5, Next.js) is in the [integration guide](docs/10-integration-guide.md), and release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 > The npm package is still named `web-scan-engine` and has not been published yet.
 
