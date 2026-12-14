@@ -3,6 +3,7 @@
 #include "api/api.h"
 
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
@@ -236,7 +237,12 @@ int se_abi_version(void) { return SE_ABI_VERSION; }
 int se_sizeof_config(void) { return static_cast<int>(sizeof(se_config)); }
 int se_sizeof_result(void) { return static_cast<int>(sizeof(se_result)); }
 int se_sizeof_telemetry(void) { return static_cast<int>(sizeof(struct se_telemetry)); }
-const char* se_version(void) { return "0.2.0+" SE_VARIANT_NAME; }
+const char* se_version(void) {
+  // "0.2.0+<variant>+ml<model version>": the ready message shows which localizer weights are active
+  static char buf[48];
+  if (!buf[0]) std::snprintf(buf, sizeof buf, "0.2.0+%s+ml%d", SE_VARIANT_NAME, se::ml::modelVersion());
+  return buf;
+}
 
 double se_bench_tier(void) {
   // docs/03 workload on a synthetic 1280x720 frame: 20 x (2x downsample + Sauvola w15 on a 320x180

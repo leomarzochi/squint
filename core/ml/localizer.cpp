@@ -274,4 +274,6 @@ void resizeTo160x120(const se::ImageView& src, se::ImageView dst) {
   }
 }
 
+int modelVersion() { return SE_ML_MODEL_VERSION; }
+
 }  // namespace se::ml

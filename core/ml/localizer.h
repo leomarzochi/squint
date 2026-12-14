@@ -52,4 +52,7 @@ int localizerPostprocess(const int32_t* head, float scaleToFullX, float scaleToF
 // NOTE: duplicates what frame ops (another module) may provide later; kept local so core/ml is standalone.
 void resizeTo160x120(const se::ImageView& src, se::ImageView dst);
 
+// Version of the active localizer weights (model.h: SE_ML_MODEL_VERSION).
+int modelVersion();
+
 }  // namespace se::ml

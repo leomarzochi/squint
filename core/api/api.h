@@ -146,7 +146,7 @@ int se_abi_version(void);
 int se_sizeof_config(void);
 int se_sizeof_result(void);
 int se_sizeof_telemetry(void);
-const char* se_version(void);   /* "0.2.0+<variant>" */
+const char* se_version(void);   /* "0.2.0+<variant>+ml<n>", n = localizer model version */
 /* Device-tier micro-benchmark (docs/03): ms of one run of the tier workload = 20 x (2x downsample of a
  * synthetic 1280x720 frame + Sauvola w15 on a 320x180 tile) + 1 ML localizer pass (160x120); the
  * median of the runs that fit in ~150-200 ms of wall time. Allocates its buffers on entry and frees

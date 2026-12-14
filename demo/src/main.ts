@@ -6,6 +6,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const video = $<HTMLVideoElement>("video");
 const overlay = $<HTMLCanvasElement>("overlay");
 const statusEl = $<HTMLSpanElement>("status");
+const resumeBtn = $<HTMLButtonElement>("resume");
+resumeBtn.onclick = () => { resumeBtn.hidden = true; scanner?.resume(); };
 const resultsEl = $<HTMLUListElement>("results");
 const telEl = $<HTMLPreElement>("telemetry");
 const hudEl = $<HTMLDivElement>("hud");
@@ -145,7 +147,10 @@ async function start(): Promise<void> {
     s.on("result", addResult);
     s.on("telemetry", renderTelemetry);
     s.on("error", (e) => setStatus(`${e.code}: ${e.message}`, !e.recoverable));
-    s.on("power", (p) => { if (p.state !== "running") hudEl.textContent = `${p.state} (${p.reason})`; });
+    s.on("power", (p) => {
+      if (p.state !== "running") hudEl.textContent = `${p.state} (${p.reason})`;
+      resumeBtn.hidden = p.reason !== "camera-lost" || p.state === "running";
+    });
     s.on("torch", (t) => {
       torchOn = t.on;
       torchBtn.disabled = !t.supported;

@@ -113,6 +113,7 @@ TEST_CASE("ABI layout and introspection") {
   CHECK(se_sizeof_result() == 4160);
   CHECK(se_sizeof_telemetry() == 128);
   CHECK(std::strncmp(se_version(), "0.2.0+", 6) == 0);
+  CHECK(std::strstr(se_version(), "+ml1") != nullptr);
   for (const char* p : kC128) {
     int s = 0;
     for (const char* c = p; *c; ++c) s += *c - '0';
@@ -275,6 +276,11 @@ TEST_CASE("real frame: Code 128 on a box label, live and still") {
   for (int y = 0; y < h; ++y)
     for (int x = 0; x < w; ++x) tr[static_cast<size_t>(x) * h + y] = px[static_cast<size_t>(y) * w + x];
   const std::string expect = "YQGK16842";
+#if defined(__EMSCRIPTEN__) && !defined(__wasm_simd128__)
+  const double budgetMs = 150.0;  // scalar WASM is several times slower: 30 ms is not a meaningful live budget there
+#else
+  const double budgetMs = 30.0;
+#endif
   auto hasRead = [&](se_engine* e) {
     int n = 0;
     const se_result* r = se_results(e, &n);
@@ -295,7 +301,7 @@ TEST_CASE("real frame: Code 128 on a box label, live and still") {
     int first = -1;
     for (int f = 0; f < 3 && first < 0; ++f) {
       REQUIRE(upload(e, img, iw, ih));
-      if (se_process_frame(e, iw, ih, 33.3 * f, 30.0) > 0 && hasRead(e)) first = f;
+      if (se_process_frame(e, iw, ih, 33.3 * f, budgetMs) > 0 && hasRead(e)) first = f;
     }
     CHECK_MESSAGE(first >= 0, "live, orientation " << orient);
     REQUIRE(upload(e, img, iw, ih));
