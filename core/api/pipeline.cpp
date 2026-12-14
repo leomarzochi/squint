@@ -643,12 +643,14 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       const int effort = (step == kQ5Upsample || step == kQ6Deblur || it.fromMl) ? (it.fromMl ? 2 : 1) : 0;
       *r = runQr(x, img, candInCrop(it.c, b, s), effort, nullptr, false, nullptr);
       if (r->status != Status::Ok && step == kQ6Deblur) {
-        // The blurred-frame candidate is often off: re-find the finders on the deblurred crop.
+        // The blurred-frame candidate is often off: re-find the finders on the deblurred crop. Best candidate
+        // only: quick suite, 36/36 re-find reads came from it; the others cost half the re-find time
+        // (each effort-1 miss can run the warp mesh: glare-small p95, agent P)
         const size_t bytes = localizeQRScratchBytes(img.w, img.h);
         uint8_t* scr = static_cast<uint8_t*>(e->arena.alloc(bytes));
-        Candidate tmp[3];
-        const int n = scr ? localizeQR(img, 1.f, tmp, 3, scr, bytes) : 0;
-        for (int i = 0; i < n && r->status != Status::Ok; ++i) *r = runQr(x, img, tmp[i], 1, nullptr, false, nullptr);
+        Candidate tmp[1];
+        const int n = scr ? localizeQR(img, 1.f, tmp, 1, scr, bytes) : 0;
+        if (n > 0) *r = runQr(x, img, tmp[0], 1, nullptr, false, nullptr);
       }
       if (r->status != Status::Ok) return false;
       resultFromCrop(*r, b, s);
@@ -704,6 +706,10 @@ bool enabled(const Ctx& x, const Item& it, int step) {
       const PointF v = t->velocity();
       return std::fabs(v.x) + std::fabs(v.y) < 1.5f;
     }
+    case kQ4Sauvola20:
+    case kQ4Sauvola34:
+    case kQ4Sauvola50:  // live: one window per frame, rotating (status/Q.md R3)
+      return x.still || step - kQ4Sauvola20 == static_cast<int>(x.seq % 3);
     case kQMlQuad:
       return it.fromMl;
     case kZxingRoi:
@@ -1303,8 +1309,10 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
     if (g_prof.verbose)
       for (int i = from; i < cs.n; ++i) {
         const PointF c = quadCenter(cs.c[i].quad);
-        std::fprintf(stderr, "seq %u ph %d cand %d kind %d ml %d c %.0f,%.0f a %.2f mod %.2f score %.2f\n", x.seq, phase, i,
-                     static_cast<int>(cs.c[i].kind), cs.ml[i], c.x, c.y, cs.c[i].angleRad, cs.c[i].moduleEstimatePx, cs.c[i].score);
+        std::fprintf(stderr, "seq %u ph %d cand %d kind %d ml %d c %.0f,%.0f a %.2f mod %.2f score %.2f q %.0f,%.0f %.0f,%.0f %.0f,%.0f %.0f,%.0f\n",
+                     x.seq, phase, i, static_cast<int>(cs.c[i].kind), cs.ml[i], c.x, c.y, cs.c[i].angleRad,
+                     cs.c[i].moduleEstimatePx, cs.c[i].score, cs.c[i].quad.p[0].x, cs.c[i].quad.p[0].y, cs.c[i].quad.p[1].x,
+                     cs.c[i].quad.p[1].y, cs.c[i].quad.p[2].x, cs.c[i].quad.p[2].y, cs.c[i].quad.p[3].x, cs.c[i].quad.p[3].y);
       }
     int trackOf[kMaxCands];
     for (int& v : trackOf) v = -1;
@@ -1345,9 +1353,24 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       while (b >= 0 && rank[idx[b]] < rank[v]) idx[b + 1] = idx[b], --b;
       idx[b + 1] = v;
     }
+    // kind diversity, live (status/Q.md R2): with >= 3 slots, the last one is kept for a finder-backed QR
+    // candidate (fresh, or a live QR track the localizer missed) when 1D candidates would fill the top N.
+    // Not for ML-only 2D boxes: they are common on Code 128 scenes (Good_code_128 clip: f2fr 1 -> 5)
+    bool want2d = false, have2d = false;
+    if (!x.still && x.nCand >= 3 && (x.symMask & SE_SYM_QR)) {
+      for (int i = 0; i < sorted.n && !want2d; ++i) want2d = sorted.c[i].kind != CandidateKind::Linear1D && !sorted.ml[i];
+      for (int k = 0; k < Tracker::kMaxTracks && !want2d && x.useTracker; ++k) {
+        const Track& t = e->tracker.at(k);
+        want2d = t.alive && !t.hitThisFrame && t.hits >= 2 && t.missCount <= 3 && t.kind != CandidateKind::Linear1D && !t.fromMl &&
+                 (trackItem[k] < 0 || e->items[trackItem[k]].cls != 1);
+      }
+    }
     for (int oi = 0; oi < sorted.n && taken < x.nCand; ++oi) {
       const int i = idx[oi];
       const int ti = trackOf[i];
+      const bool is2d = sorted.c[i].kind != CandidateKind::Linear1D && !sorted.ml[i];
+      if (want2d && !have2d && !is2d && taken == x.nCand - 1) continue;
+      have2d |= is2d;
       int slot;
       if (ti >= 0 && trackItem[ti] >= 0) {
         slot = trackItem[ti];
@@ -1379,6 +1402,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       for (int k = 0; k < Tracker::kMaxTracks && taken < x.nCand && e->nItems < kMaxItems; ++k) {
         Track& t = e->tracker.at(k);
         if (!t.alive || t.hitThisFrame || t.hits < 2 || t.missCount > 3) continue;
+        if (want2d && !have2d && (t.kind == CandidateKind::Linear1D || t.fromMl) && taken == x.nCand - 1) continue;
         int slot = trackItem[k];
         if (slot >= 0 && e->items[slot].cls == 1) continue;
         if (slot < 0) slot = e->nItems++;
@@ -1393,6 +1417,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
         it.fromMl = t.fromMl;
         it.track = k;
         it.cls = 1;
+        have2d |= t.kind != CandidateKind::Linear1D && !t.fromMl;
         buildSteps(it);
         pushItem(x, slot, 0);
         ++taken;

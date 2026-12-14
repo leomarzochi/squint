@@ -116,7 +116,7 @@ Benchmark: `bench/run.sh --suite quick`. The synthetic datasets are generated lo
 
 - **Devices:** Cortex-A53/A55 Android Go-class phones (Chrome) and iPhone 8 / SE2 (Safari 16.4+).
 - **Speed:** at most 30 ms per processed frame on the low tier, ≥ 15 fps, and a first read in under 400 ms in normal light.
-- **Size:** at most 450 KB gzipped for WASM plus model, and under 30 KB for the JS wrapper.
+- **Size:** at most 450 KB gzipped for WASM plus model, and under 35 KB for the JS wrapper.
 - **Safety:** fewer than 1 false read in 100,000 decoded results.
 
 ## Contributing

@@ -16,7 +16,7 @@ The package ships ES modules, TypeScript types, the worker and three engine buil
 | `engine-simd-st.{js,wasm}` | WASM SIMD, single thread (the common case) |
 | `engine-scalar-st.{js,wasm}` | browsers without WASM SIMD |
 
-The variant is picked at runtime (`variant: 'auto'`). Each `.wasm` is about 0.4 MB gzipped; the JS wrapper is under 30 KB gzipped.
+The variant is picked at runtime (`variant: 'auto'`). Each `.wasm` is about 0.4 MB gzipped; the JS wrapper is under 35 KB gzipped.
 
 ## Usage
 

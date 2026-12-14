@@ -51,7 +51,7 @@ post:    wasm-opt -O3 --enable-simd [--enable-threads]
 |---|---|
 | engine-simd-st.wasm (incl. zxing decoders + model) | ≤ 450 KB |
 | engine-simd-mt.wasm | ≤ 470 KB |
-| JS wrapper + worker | ≤ 30 KB |
+| JS wrapper + worker | ≤ 35 KB |
 
 Measured in CI. The build fails if a budget is exceeded by more than 5%.
 

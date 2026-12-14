@@ -520,3 +520,153 @@ TEST_CASE("real frame: glare-textured Code 128, notch pruning lengthens the anch
   CHECK(anchored[0] <= 4);
   CHECK(anchored[1] >= 6);
 }
+
+// Soak seed 20261208 (2 of 100k frames): stop-less fake Code 128 whose stop side is one lone partial
+// read; the stitch used it as the stop anchor. A stop anchor now needs >= 2 symbols on >= 2 scanlines.
+TEST_CASE("code128 soak repro seed20261208: no read from a lone stop anchor") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode1d/soak";
+  const char* files[] = {"c1101_seed20261208_f03.pgm", "c2549_seed20261208_f05.pgm"};
+  for (const char* fn : files) {
+    Frame fr;
+    REQUIRE(readPGM((dir + "/" + fn).c_str(), &fr));
+    ImageView v = fr.view();
+    INFO(fn);
+    Pipeline pl;
+    pl.minLocalizeWidth = 480;
+    std::string got;
+    CHECK(!pl.runE2E(v, nullptr, &got));
+  }
+}
+
+// Soak seed 20261208 clip 2549 (live, acceptPath 4): stop-less fake whose first symbols end in a valid
+// checksum; one scanline per frame anchored a "stop" on the extra symbol + quiet zone and the cross-frame
+// accumulator took N from it. Accumulator stop anchors now need the start unit and >= 2 scanlines.
+TEST_CASE("code128 accumulator: no read from a stop-less pattern") {
+  std::vector<uint8_t> codes;
+  REQUIRE(encodeCode128("WM%Z@ZR8", 8, false, &codes));
+  int reads[2] = {0, 0};
+  for (int chk = 0; chk < 2; ++chk) {
+    detail::g_stitchStopCheck = chk;
+    for (int extra = 0; extra < 103; extra += 3) {
+      std::vector<uint8_t> w = codesToWidths(codes);
+      w.resize(w.size() - 7);  // drop the stop: one extra symbol instead
+      std::vector<uint8_t> x = codesToWidths({uint8_t(extra)});
+      w.insert(w.end(), x.begin(), x.begin() + 6);
+      Code128Options o;
+      std::vector<uint8_t> scr(decodeCode128ScratchBytes(o));
+      Code128Accum acc;
+      o.accum = &acc;
+      for (int f = 0; f < 8; ++f) {
+        RenderParams p;
+        p.modulePx = 3.5f;
+        p.angleDeg = 3.f;
+        p.barHeightPx = 40.f;
+        p.paper = 150.f, p.ink = 90.f;
+        p.noiseSigma = 3.f;
+        p.seed = uint32_t(100 + f + 13 * extra);
+        std::vector<uint8_t> img(size_t(p.W) * p.H, 0);
+        RenderInfo ri;
+        renderBars(w, p, img.data(), p.W, &ri);
+        const Candidate cand = candidateFromRender(ri, p.modulePx);
+        o.accumFrame = uint32_t(f + 1);
+        ImageView v{img.data(), p.W, p.H, p.W};
+        if (decodeCode128(v, cand, o, nullptr, scr.data(), scr.size()).status == Status::Ok) {
+          ++reads[chk];
+          break;
+        }
+      }
+    }
+  }
+  detail::g_stitchStopCheck = 1;
+  MESSAGE("stop-less reads, old ", reads[0], " new ", reads[1]);
+  CHECK(reads[0] > 0);  // the old checks reproduce it
+  CHECK(reads[1] == 0);
+}
+
+// Accumulator erasure (acceptPath 5): one position never decided across frames (glare polarity flip on
+// real foil labels). The checksum solves it when the solved symbol was that position's best in >= 2
+// frames. Bad-check variant: the solved symbol was never seen there -> no read.
+TEST_CASE("code128 accumulator: one undecided position solved by the checksum") {
+  const char* txt = "W128-ERASE-7";
+  std::vector<uint8_t> good;
+  REQUIRE(encodeCode128(txt, int(std::strlen(txt)), false, &good));
+  const int p = 2;  // position (1-based after start) never decided
+  for (int badCheck = 0; badCheck < 2; ++badCheck) {
+    std::vector<uint8_t> base = good;
+    if (badCheck) base.back() = uint8_t((base.back() + 7) % 103);
+    Code128Options o;
+    std::vector<uint8_t> scr(decodeCode128ScratchBytes(o));
+    Code128Accum acc;
+    o.accum = &acc;
+    int path = -1;
+    std::string got;
+    for (int f = 0; f < 10 && path < 0; ++f) {
+      std::vector<uint8_t> codes = base;
+      // frames 0, 3, 6, 9 show the true symbol at p, the others a different junk symbol each
+      if (f % 3 != 0) codes[p] = uint8_t((good[p] + 11 * f + 1) % 103);
+      RenderParams rp;
+      rp.modulePx = 3.f;
+      rp.angleDeg = 4.f;
+      rp.barHeightPx = 30.f;
+      rp.glare = true;  // hides other symbols, alternating sides: no frame reads alone
+      rp.glareFrac = 0.12f;
+      rp.glarePos = (f & 1) ? 0.5f : 0.85f;
+      rp.seed = uint32_t(300 + f);
+      std::vector<uint8_t> img(size_t(rp.W) * rp.H, 0), mask;
+      RenderInfo ri;
+      renderBars(codesToWidths(codes), rp, img.data(), rp.W, &ri);
+      const Candidate cand = candidateFromRender(ri, rp.modulePx);
+      o.accumFrame = uint32_t(f + 1);
+      ImageView v{img.data(), rp.W, rp.H, rp.W};
+      makeGlareMask(v, &mask);
+      Code128Info info;
+      const DecodeResult r = decodeCode128(v, cand, o, mask.data(), scr.data(), scr.size(), &info);
+      // a junk frame may itself verify only if the junk symbol happens to satisfy the checksum: skip
+      if (r.status == Status::Ok && info.acceptPath >= 4) path = info.acceptPath, got.assign(r.text, size_t(r.textLen));
+    }
+    INFO("badCheck ", badCheck);
+    if (badCheck) {
+      CHECK(path < 0);
+    } else {
+      CHECK(path == 5);
+      CHECK(got == txt);
+    }
+  }
+}
+
+// Glare polarity flip (agent C): glossy ink brighter than the paper on the start-side part of the code,
+// and the localizer's candidate covering only the dark part. The folded profile (g_c128Rectify) reads it.
+TEST_CASE("code128 glare polarity flip: light bars on part of the code (rectified profile)") {
+  const char* txt = "LVQG42389";
+  std::vector<uint8_t> codes;
+  REQUIRE(encodeCode128(txt, int(std::strlen(txt)), false, &codes));
+  RenderParams p;
+  p.modulePx = 3.5f;
+  p.paper = 180.f, p.ink = 45.f, p.background = 180.f;
+  p.barHeightPx = 60.f;
+  p.noiseSigma = 1.5f;
+  std::vector<uint8_t> img(size_t(p.W) * p.H, 0);
+  RenderInfo ri;
+  renderBars(codesToWidths(codes), p, img.data(), p.W, &ri);
+  float x0 = 1e9f, x1 = -1e9f;
+  for (int k = 0; k < 4; ++k) x0 = std::min(x0, ri.quad.p[k].x), x1 = std::max(x1, ri.quad.p[k].x);
+  const float flip = x0 + 0.4f * (x1 - x0);  // inside a symbol: some bars are half light, half dark
+  for (int y = 0; y < p.H; ++y)
+    for (int x = 0; x < int(flip); ++x) {
+      uint8_t& v = img[size_t(y) * p.W + x];
+      v = uint8_t(std::lround(180.f + (180.f - v) * (50.f / 135.f)));  // ink 45 -> 230, paper stays 180
+    }
+  Candidate c = candidateFromRender(ri, p.modulePx);
+  const float cut = x0 + 0.4f * (x1 - x0);  // localizer saw the dark part only (~60% of the code)
+  for (int k = 0; k < 4; ++k) c.quad.p[k].x = std::max(c.quad.p[k].x, cut);
+  Code128Options o;
+  std::vector<uint8_t> scr(decodeCode128ScratchBytes(o));
+  ImageView v{img.data(), p.W, p.H, p.W};
+  CHECK(decodeCode128(v, c, o, nullptr, scr.data(), scr.size()).status != Status::Ok);
+  detail::g_c128Rectify = 1;
+  Code128Info info;
+  const DecodeResult r = decodeCode128(v, c, o, nullptr, scr.data(), scr.size(), &info);
+  detail::g_c128Rectify = 0;
+  REQUIRE(r.status == Status::Ok);
+  CHECK(std::string(r.text, size_t(r.textLen)) == txt);
+}

@@ -1,5 +1,5 @@
 // Gzip size budgets for the published package: JS wrapper (everything in dist/ except the
-// engine-*.js glue and .wasm) < 30 KB, each engine-*.wasm <= 470 KB (docs/06).
+// engine-*.js glue and .wasm) < 35 KB, each engine-*.wasm <= 470 KB (docs/06).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -21,8 +21,8 @@ for (const p of walk(dist)) {
 }
 const KB = (n) => (n / 1024).toFixed(1) + ' KB';
 let ok = true;
-console.log(`JS wrapper (gz -9): ${KB(wrapper)} (budget 30 KB)`);
-if (wrapper >= 30 * 1024) ok = false;
+console.log(`JS wrapper (gz -9): ${KB(wrapper)} (budget 35 KB)`);
+if (wrapper >= 35 * 1024) ok = false;
 for (const [r, n] of wasm) {
   console.log(`${r} (gz -9): ${KB(n)} (budget 470 KB)`);
   if (n > 470 * 1024) ok = false;

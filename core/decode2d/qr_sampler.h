@@ -36,6 +36,9 @@ int estimateQrVersion(const QrFinderTriple& f, float* dimOut = nullptr);
 
 size_t qrSampleScratchBytes(int version);
 
+// Number of mesh fit variants (QrSampleParams::meshVariant).
+int qrMeshVariants();
+
 struct QrSampleParams {
   int effort = 0;              // 0: alignment BR + timing; 1+: all alignment patterns, residual field
   const uint8_t* glareMask = nullptr;  // same layout as the frame (stride), non-zero = glare
@@ -43,6 +46,10 @@ struct QrSampleParams {
   float footprint = 0.5f;      // footprint size in modules
   float brShiftU = 0, brShiftV = 0;  // BR anchor shift (modules), used when no alignment pattern pins it
   float sharpen = 0;           // module-grid deblur: v += sharpen * (v - mean of 4 neighbours)
+  bool mesh = false;           // non-planar warp mesh instead of the homography (v <= 10, ~5-10 ms native)
+  int meshVariant = 0;         // mesh fit weights, 0 .. qrMeshVariants() - 1
+  bool (*timeUp)(void*) = nullptr;  // mesh only: deadline hook, checked per node (sampling fails when up)
+  void* timeUpCtx = nullptr;
 };
 
 // Returns false if the geometry is degenerate or the code leaves the frame by too much.

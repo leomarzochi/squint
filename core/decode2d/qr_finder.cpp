@@ -1109,6 +1109,10 @@ int timingRunDim(const ImageView& img, PointF a, PointF b, float mA, float mB, f
 }  // namespace qr
 
 constexpr float kEarlyTriple = 0.55f;  // groupHits triple score for the level-1 skip
+// 2-finder candidate score per unit of timing score (alt >= 0.75 -> 0.6-0.8, capped below every triple of the same image).
+// Was 0.3: live, fake Code 128 candidates on the QR's own module texture (score ~1) pushed the
+// QR out of the top-N on real labels (Bent clip: QR decoded on 3 of 57 frames). status/Q.md.
+constexpr float kTwoFinderScore = 0.8f;
 
 // Triples (timing-verified) + 2-finder candidates from the merged finder hits. *bestTriple = best
 // triple score (geo * support), -1 if none.
@@ -1195,6 +1199,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
   // better-scoring wrong triple with real finders; the decoder rejects it cheaply)
   int usedCnt[kMaxHits] = {};
   bool used[kMaxHits] = {};
+  float twoFinderCap = 1.0f;  // 2-finder candidates rank below every triple of this image
   int n = 0;
   for (int t = 0; t < nt && n < maxOut; ++t) {
     const Tri& T = tris[t];
@@ -1207,6 +1212,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
     quadFromFinders(tl, tr, bl, T.dim, s, &c.quad);
     c.kind = CandidateKind::Matrix2D;
     c.score = std::min(1.0f, 0.4f + 0.6f * T.score);
+    twoFinderCap = std::min(twoFinderCap, c.score - 0.01f);
     c.angleRad = std::atan2(tr.y - tl.y, tr.x - tl.x);
     c.moduleEstimatePx = T.module * s;
   }
@@ -1255,7 +1261,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
             for (auto& p : c.quad.p)
               if (p.x < -m * s * 2 || p.y < -m * s * 2 || p.x > (img.w + 2 * m) * s || p.y > (img.h + 2 * m) * s) inside = false;
             if (!inside) continue;
-            const float sc = 0.3f * alt;
+            const float sc = kTwoFinderScore * alt;
             if (sc > bestScore) {
               bestScore = sc;
               best = c;
@@ -1267,7 +1273,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
       }
       if (bestScore > 0 && n < maxOut) {
         best.kind = CandidateKind::Matrix2D;
-        best.score = bestScore;
+        best.score = std::min(bestScore, twoFinderCap);
         out[n++] = best;
       }
       bestScore = 0;
@@ -1288,7 +1294,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
           if (alt < 0.75f) continue;
           Candidate c;
           quadFromFinders(tl, trp, blp, dimDiag, s, &c.quad);
-          const float sc = 0.3f * alt;
+          const float sc = kTwoFinderScore * alt;
           if (sc > bestScore) {
             bestScore = sc;
             best = c;
@@ -1299,7 +1305,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
       }
       if (bestScore > 0 && n < maxOut) {
         best.kind = CandidateKind::Matrix2D;
-        best.score = bestScore;
+        best.score = std::min(bestScore, twoFinderCap);
         out[n++] = best;
       }
     }

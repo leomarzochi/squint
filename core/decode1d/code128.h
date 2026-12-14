@@ -123,7 +123,7 @@ struct Code128Info {
   bool suspended = false;   // OutOfBudget with progress saved in Code128Options::resume
   int realigned = 0;        // resumed run: 1 shifted onto this frame's edges, -1 edges did not match (restarted)
   int acceptPath = -1;      // 0 strict line, 1 edge estimators / lines agree, 2 stitched votes, 3 model-based,
-                            // 4 cross-frame accumulated votes (Code128Accum)
+                            // 4 cross-frame accumulated votes (Code128Accum), 5 = 4 + one checksum-solved erasure
   int nBestStop = 0;        // longest stop-anchored partial: symbols from the stop side (diagnostics)
   uint8_t bestStop[16] = {};
   int nCodes = 0;           // start + data + checksum (stop excluded)
@@ -152,6 +152,9 @@ namespace detail {
 extern int g_code128Debug;  // test-only: print per-pass diagnostics
 extern int g_c128Notch;  // notch pruning (agent W), default 0 (soak false reads); tests flip it
 extern int g_stitchStopCheck;  // test-only A/B: 0 disables the stitch stop-anchor checks (default 1)
+extern int g_c128Erasure;  // accumulator: one undecided position solved by the checksum (default 1)
+extern int g_c128Rectify;  // glare polarity flip: extra pass on the profile folded about the paper level (agent C)
+extern void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&);  // test/bench-only: every accepted read
 // Derivative-of-Gaussian filter of a profile (exposed for the SIMD/scalar parity test).
 // kernel: 2*radius+1 taps (antisymmetric), out[i] = sum_j kernel[j+radius] * in[clamp(i+j)].
 void dogFilterScalar(const float* in, int n, const float* kernel, int radius, float* out);

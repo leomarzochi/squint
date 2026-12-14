@@ -209,6 +209,26 @@ def ml_section(p):
                 ms(o["ms_p95"]), j["loadavg_1m"], j["threads"]), ""]
 
 
+def real_section(engines):
+    """Real iPhone clips, every frame of each clip with truth scored as a still: frames read / frames, false reads."""
+    bk = engines[0][1]["bucket_order"]
+    L = ["## Real iPhone clips (bench/web/clips/real, every frame scored as a still)", "",
+         "A frame counts when the expected text is read; false = a wrong text. Clips without truth are skipped. "
+         "Comparators are open source, run in headless Chrome on the main thread (bench/real/make_stills_suite.py, "
+         "bench/web/scripts/run-stills.mjs). jsQR is QR only, quagga2 Code 128 only: `-` = not applicable.", "",
+         "| clip | frames | " + " | ".join(e for e, _ in engines) + " |", "|---|---|" + "---|" * len(engines)]
+    for b in bk:
+        row = []
+        for e, j in engines:
+            a = j["buckets"].get(b)
+            row.append("-" if not a or not a["n_pos"] else "%d (%d false)" % (a["read"], a["false_reads"]) if a["false_reads"] else "%d" % a["read"])
+        L.append("| %s | %d | %s |" % (b, engines[0][1]["buckets"][b]["n"], " | ".join(row)))
+    L.append("| **total** | | " + " | ".join("%d%s" % (j["overall"]["read"], " (%d false)" % j["overall"]["false_reads"] if j["overall"]["false_reads"] else "")
+                                           for _, j in engines) + " |")
+    L.append("")
+    return L
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -216,6 +236,7 @@ def main():
     ap.add_argument("--soak", action="append", default=[])
     ap.add_argument("--replay", action="append", default=[])
     ap.add_argument("--cmp", action="append", default=[], help="suite:label:path.json comparator baseline (open-source engines)")
+    ap.add_argument("--real", action="append", default=[], help="label:path.json real-clip stills run (first = row order)")
     ap.add_argument("--ml")
     ap.add_argument("--note", action="append", default=[])
     ap.add_argument("--compact", action="append", default=[], help="suite names printed without the per-bucket table")
@@ -254,6 +275,8 @@ def main():
         L.extend(soak_section([load(p) for p in a.soak]))
     if a.replay:
         L.extend(replay_section(a.replay))
+    if a.real:
+        L.extend(real_section([(x.split(":", 1)[0], load(x.split(":", 1)[1])) for x in a.real]))
     if a.ml:
         L.extend(ml_section(a.ml))
     with open(a.out, "w") as f:

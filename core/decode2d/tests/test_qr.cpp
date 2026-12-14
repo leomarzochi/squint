@@ -17,7 +17,7 @@
 
 using namespace se;
 using namespace se::qrtest;
-namespace se::qr { extern int g_debug; extern int g_rowMode; extern int g_fill2; extern int g_noTimingMaxVersion; }
+namespace se::qr { extern int g_meshFallback; extern int g_debug; extern int g_rowMode; extern int g_fill2; extern int g_noTimingMaxVersion; }
 int dbgOn() { return std::getenv("QRDBG") != nullptr; }
 
 namespace {
@@ -340,4 +340,146 @@ TEST_CASE("findFinderNear: ring cut on the centre lines (real frame)") {
   CHECK(std::fabs(hit.y - 80.f) < 3.f);
   CHECK(hit.module > 7.f);
   CHECK(hit.module < 10.f);
+}
+
+// Real bent label (iPhone clip Bent-01-05-53, frame 10, 300x250 crop, v2-L): the cylinder bend puts
+// the far corner ~1.25 modules off the finder + alignment homography. Only the non-planar mesh
+// fallback reads it (status/Y.md).
+TEST_CASE("qr mesh: bent real label reads only with the warp mesh fallback") {
+  std::vector<uint8_t> y8;
+  int w = 0, h = 0;
+  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_bent_crop.pgm", y8, &w, &h));
+  ImageView v{y8.data(), w, h, w};
+  auto run = [&](int mesh) {
+    se::qr::g_meshFallback = mesh;
+    Candidate c[8];
+    const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+    QrOptions opt;
+    opt.effort = 1;
+    std::string text;
+    for (int i = 0; i < n && text.empty(); ++i) {
+      DecodeResult r = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size());
+      if (r.status == Status::Ok) text.assign(r.text, r.textLen);
+    }
+    se::qr::g_meshFallback = 1;
+    return text;
+  };
+  CHECK(run(0).empty());
+  CHECK(run(1) == "{\"id\":\"40000000000\",\"t\":\"lm\"}");
+}
+
+// Synthetic cylinder bend + tilt (qr_bench "curvature + tilt": 48 -> 66 % with the mesh): the mesh
+// must not lose codes the homography reads, and must never return a wrong text.
+TEST_CASE("qr mesh: synthetic curvature reads at least as well with the mesh, no wrong reads") {
+  SceneParams p;
+  p.curvature = 1.0f / 18;
+  p.tilt = 0.25f;
+  p.maxAngle = 0.5f;
+  p.modPx = 5;
+  p.maxVersion = 4;
+  int ok[2] = {0, 0};
+  for (int mesh = 0; mesh < 2; ++mesh) {
+    se::qr::g_meshFallback = mesh;
+    std::mt19937 rng(1234);
+    for (int k = 0; k < 30; ++k) {
+      Scene sc;
+      makeScene(p, rng, &sc);
+      ImageView v{sc.y8.data(), sc.w, sc.h, sc.w};
+      Candidate c[8];
+      const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+      QrOptions opt;
+      opt.effort = 1;
+      for (int i = 0; i < n; ++i) {
+        DecodeResult r = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size());
+        if (r.status != Status::Ok) continue;
+        CHECK(std::string(r.text, r.textLen) == sc.text);
+        ++ok[mesh];
+        break;
+      }
+    }
+  }
+  se::qr::g_meshFallback = 1;
+  MESSAGE("curvature+tilt reads: homography " << ok[0] << "/30, mesh " << ok[1] << "/30");
+  CHECK(ok[1] >= ok[0]);
+  CHECK(ok[1] > ok[0]);
+}
+
+// ---- live QR speed-ups (agent Q, status/Q.md) ----
+namespace {
+bool neverUp(void*) { return false; }  // a live deadline that never fires
+}
+
+// Live effort 2 on a box with no finder at any corner (ML-only box on texture) returns before any
+// grid sampling; still images (no deadline hook) keep the full search.
+TEST_CASE("qr live: effort-2 decode without any finder skips the search") {
+  QrSymbol sym;
+  REQUIRE(encodeQR("https://example.com/live", 1, 2, -1, &sym));
+  Frame f = renderScene(sym, 4.0f, 0.2f, 0, 0, 7);
+  Candidate c;
+  c.kind = CandidateKind::Matrix2D;
+  c.quad = Quad{{{20, 20}, {120, 20}, {120, 120}, {20, 120}}};  // background corner, no code
+  c.moduleEstimatePx = 4.0f;
+  QrOptions opt;
+  opt.effort = 2;
+  opt.timeUp = &neverUp;
+  CHECK(decodeQR(f.view(), c, opt, nullptr, scratch().data(), scratch().size()).status == Status::NotFound);
+#if !defined(__EMSCRIPTEN__)
+  const long s0 = se::qr::g_stats.samples[0];
+  decodeQR(f.view(), c, opt, nullptr, scratch().data(), scratch().size());
+  CHECK(se::qr::g_stats.samples[0] == s0);  // live: no sampling
+  opt.timeUp = nullptr;
+  decodeQR(f.view(), c, opt, nullptr, scratch().data(), scratch().size());
+  CHECK(se::qr::g_stats.samples[0] > s0);  // still: full search
+#endif
+}
+
+// Live effort 1 on a candidate whose corner order is off by 180 deg: the TL finder sits at the BR
+// slot, which plain effort 1 never searches (it would use the predicted centre, ~2.5 modules off).
+// The missing-corner search finds it.
+TEST_CASE("qr live: effort 1 searches the missing corners of a 2-finder candidate") {
+  QrSymbol sym;
+  const std::string text = "https://example.com/bent";
+  REQUIRE(encodeQR(text, 1, 3, -1, &sym));
+  Frame f = renderScene(sym, 4.0f, 0.1f, 0, 0, 11);
+  Candidate c[8];
+  REQUIRE(localizeQR(f.view(), 1.0f, c, 8, scratch().data(), scratch().size()) > 0);
+  Candidate rot = c[0];
+  for (int k = 0; k < 4; ++k) rot.quad.p[k] = c[0].quad.p[(k + 2) & 3];
+  // and the corner at the true TL off by ~2.5 modules: its predicted finder centre alone is wrong
+  const float d = 2.5f * c[0].moduleEstimatePx;
+  rot.quad.p[2].x -= d;
+  rot.quad.p[2].y -= d;
+  QrOptions opt;
+  opt.effort = 1;
+  opt.timeUp = &neverUp;
+  const DecodeResult r = decodeQR(f.view(), rot, opt, nullptr, scratch().data(), scratch().size());
+  REQUIRE(r.status == Status::Ok);
+  CHECK(std::string(r.text, r.textLen) == text);
+}
+
+// A timing-verified 2-finder candidate (third finder erased) scores high enough to compete with
+// Code 128 candidates (was 0.3 * timing score), but below every triple of the same image.
+TEST_CASE("qr finder: 2-finder candidates score 0.6-0.8, below triples") {
+  QrSymbol sym;
+  REQUIRE(encodeQR("https://example.com/two-finders", 1, 3, -1, &sym));
+  Frame f = renderScene(sym, 4.0f, 0.15f, 0, 0, 13);
+  Candidate c[8];
+  const int n = localizeQR(f.view(), 1.0f, c, 8, scratch().data(), scratch().size());
+  REQUIRE(n > 0);
+  for (int i = 1; i < n; ++i) CHECK(c[i].score < c[0].score);  // the triple ranks first
+  // erase the BL finder (7x7 modules + separator) with the light background
+  const Quad& q = c[0].quad;
+  const float dim = static_cast<float>(sym.dim), k = 3.5f / dim;
+  const PointF bl{q.p[3].x + (q.p[0].x - q.p[3].x) * k + (q.p[2].x - q.p[3].x) * k,
+                  q.p[3].y + (q.p[0].y - q.p[3].y) * k + (q.p[2].y - q.p[3].y) * k};
+  const float rad = 5.0f * c[0].moduleEstimatePx;
+  for (int y = 0; y < f.h; ++y)
+    for (int x = 0; x < f.w; ++x)
+      if (std::fabs(x - bl.x) < rad && std::fabs(y - bl.y) < rad) f.y8[static_cast<size_t>(y) * f.w + x] = 200;
+  const int n2 = localizeQR(f.view(), 1.0f, c, 8, scratch().data(), scratch().size());
+  REQUIRE(n2 > 0);
+  float best = 0;
+  for (int i = 0; i < n2; ++i) best = std::max(best, c[i].score);
+  CHECK(best >= 0.6f);
+  CHECK(best <= 0.8f);
 }

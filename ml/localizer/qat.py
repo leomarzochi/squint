@@ -160,7 +160,7 @@ def main():
     ds = CachedDataset(a.data.split(","))
     g = torch.Generator(); g.manual_seed(a.seed)
     loader = DataLoader(ds, batch_size=a.bs, shuffle=True, num_workers=a.workers, generator=g, drop_last=True,
-                        persistent_workers=True)
+                        persistent_workers=a.workers > 0)
     # 1) calibrate observers with quantization on (sequentially: each layer sees quantized inputs)
     q.train()
     with torch.no_grad():

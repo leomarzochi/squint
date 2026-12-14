@@ -1,8 +1,17 @@
 // Active localizer model (generated weights_vN.h + its parity vectors).
-// v1: shipped (F, K's FP calibration). v2 (agent R: small-module + hard-negative fine-tune, refit
-// calibration; ML-only quick recall 96.3 -> 96.8, FP/frame 0.171 -> 0.116) is NOT active: it loses
-// 4 QR on e2e blur-motion-8px (-5.3 pts, status/R.md). Switch = change the three lines below.
+// v1: shipped (F, K's FP calibration). v2 (agent R: small-module + hard-negative fine-tune) is NOT active:
+// it loses 4 QR on e2e blur-motion-8px (status/R.md). v3 (agent M: v2 + motion-blur data): see status/M.md.
+// Switch = change the three lines below. -DSE_ML_USE_V3 builds v3 for A/B without touching the default.
 #pragma once
+#ifdef SE_ML_USE_V3
+#include "ml/weights_v3.h"
+#define SE_ML_MODEL_VERSION 3
+#define SE_ML_PARITY_INPUTS "/ml/parity_inputs_v3.u8"
+#define SE_ML_PARITY_EXPECTED "/ml/parity_expected_v3.i32"
+namespace se::ml {
+namespace model = se::ml::v3;
+}  // namespace se::ml
+#else
 #include "ml/weights_v1.h"
 
 #define SE_ML_MODEL_VERSION 1
@@ -12,3 +21,4 @@
 namespace se::ml {
 namespace model = se::ml::v1;
 }  // namespace se::ml
+#endif

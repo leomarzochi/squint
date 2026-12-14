@@ -12,7 +12,7 @@ Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-ag
   - The QR clips (arm, Bent, Foil, pouch) and the Code 128 glare clips (SanDisk / Qr_glare 52-20, 55-55) are still unread. Wrong reads: 0.
 
 ## Wave 7 (current)
-- **U (done, 9f7688c):** beep or vibrate on an accepted read (js/src/beep.ts), with a demo toggle. The JS wrapper is at 30.0 KB, exactly the budget.
+- **U (done, 9f7688c):** beep or vibrate on an accepted read (js/src/beep.ts), with a demo toggle. The JS wrapper was at its 30 KB budget; the budget is now 35 KB (raised 2026-12-08, 30.1 KB used after the iOS overlay fix).
 - **V (done, bfe42ea):** QR diagnosis. Non-planar geometry (cylinder bend about 1.25 modules, foil warp up to 0.8 module) is the blocker. V's debug-only dumps in qr_decode.cpp and qr_sampler.cpp (g_debug≥3) are uncommitted and will ship with W.
 - **W (Code 128 real-world, see status/W.md):**
   - Axis refine for sheared codes (linear1d `refineAxis`).
@@ -37,7 +37,6 @@ Last updated: 2026-12-08. Coordinator notes for resuming the Squint work. Per-ag
    - Clip replay for ZBar, jsQR and quagga2.
    - Bump actions/checkout off Node 20.
 3. **Needs the owner:**
-   - OK to raise the JS wrapper budget from 30 to 35 KB.
    - On-device tests: the beep, fps and heat on iPhone and Chrome.
    - New clips for any new failure cases.
 

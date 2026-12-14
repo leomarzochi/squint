@@ -43,6 +43,9 @@ export interface RawResult {
 export interface WireResult extends RawResult {
   frameId: number;
   timestamp: number;
+  /** Display size of the frame the quad is in (the worker's rotation may be unknown on iOS). */
+  fw?: number;
+  fh?: number;
 }
 
 export interface WorkerTelemetry {

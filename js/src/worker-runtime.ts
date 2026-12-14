@@ -371,7 +371,7 @@ export function runWorker(scope: WorkerScope, factories: Partial<Record<BackendK
       }
       // Results in source (display) pixels: undo the processing downscale and the frame rotation.
       const mapped = (q: number[]) => mapQuad(q, ing.w, ing.h, ing.srcW, ing.srcH, ing.rotation, ing.flip);
-      const results = res.results.slice(0, 1).map((r) => toWire({ ...r, quad: mapped(r.quad).quad }, m.id, m.ts)); // v1: single code
+      const results = res.results.slice(0, 1).map((r) => { const mq = mapped(r.quad); return { ...toWire({ ...r, quad: mq.quad }, m.id, m.ts), fw: mq.w, fh: mq.h }; }); // v1: single code
       if (results.length) out.results = results;
       if (throttle.shouldSend(now(), cfg.debug.telemetryEveryFrame)) {
         const stageMs = emptyStageMs();

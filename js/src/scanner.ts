@@ -84,9 +84,14 @@ export function resolveEngineConfig(c: ScannerConfig, tier: Tier = 'low'): Engin
   };
 }
 
-export function toScanResult(r: WireResult, timestamp: number): ScanResult {
-  const q = r.quad;
-  const p = (i: number): Point => ({ x: q[2 * i] ?? 0, y: q[2 * i + 1] ?? 0 });
+export function toScanResult(r: WireResult, timestamp: number, vw = 0, vh = 0): ScanResult {
+  const q = r.quad, fw = r.fw ?? 0, fh = r.fh ?? 0;
+  // iOS frames carry no rotation: a landscape frame under a portrait <video> is turned 90 deg cw, then scaled to video pixels
+  const k = fw && vw ? (fw > fh !== vw > vh ? 1 : 0) : -1;
+  const p = (i: number): Point => {
+    const x = q[2 * i] ?? 0, y = q[2 * i + 1] ?? 0;
+    return k < 0 ? { x, y } : k ? { x: (fh - y) * vw / fh, y: x * vh / fw } : { x: x * vw / fw, y: y * vh / fh };
+  };
   return {
     symbology: r.symbology, text: r.text, bytes: r.bytes, quad: [p(0), p(1), p(2), p(3)],
     confidence: r.confidence, frameId: r.frameId, timestamp, trackId: r.trackId,
@@ -270,7 +275,7 @@ class ScannerImpl implements Scanner {
         }
         if (m.results) {
           for (const r of m.results) {
-            const sr = toScanResult(r, ts);
+            const sr = toScanResult(r, ts, this.video?.videoWidth, this.video?.videoHeight);
             this.kicker.notifyDecode(performance.now());
             // SE ABI 2+ does confirmation + cooldown in the engine; the JS filter is the comparator fallback.
             if (this.engineConfirms || this.dup.accept(sr, performance.now())) {

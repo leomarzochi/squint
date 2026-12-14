@@ -62,6 +62,20 @@ def train_small_conditions(rng):
     return sym, c, sorted(set(names))
 
 
+def train_motion_conditions(rng):
+    """Agent M (v3): motion blur always on (3 .. 15 px at 640x480, any angle), normal module range,
+    random_conditions() for the rest; 12% negatives that also carry motion blur (blur streaks must not
+    become detections)."""
+    c = random_conditions(rng, RENDER)
+    c["motion_px"] = float(rng.uniform(3.0, 15.0))
+    if rng.random() < 0.12:
+        c.update({"negative": True, "hard_negatives": 0.6})
+        return None, c, ["negatives", "blur"]
+    c["module_px"] = float(math.exp(rng.uniform(math.log(1.6), math.log(16.0))))
+    sym = "qr" if rng.random() < 0.5 else "code128"
+    return sym, c, ["blur"]
+
+
 def train_neg_conditions(rng):
     """Agent R (v2): hard negatives (barcode-lookalike clutter always on) under the training mix."""
     c = random_conditions(rng, RENDER)
@@ -77,6 +91,8 @@ def synth_render(rng, symbology, conditions, size):
         symbology, conditions, names = train_conditions(rng)
     elif conditions == "train_small":
         symbology, conditions, names = train_small_conditions(rng)
+    elif conditions == "train_motion":
+        symbology, conditions, names = train_motion_conditions(rng)
     elif conditions == "train_neg":
         symbology, conditions, names = train_neg_conditions(rng)
     elif isinstance(conditions, str):

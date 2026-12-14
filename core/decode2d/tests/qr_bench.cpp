@@ -21,7 +21,7 @@
 
 using namespace se;
 using namespace se::qrtest;
-namespace se::qr { extern int g_eraseSteps; extern int g_debug; extern int g_reference; extern int g_stageMask; extern int g_rowMode; extern int g_fill2; }
+namespace se::qr { extern int g_meshFallback; extern int g_eraseSteps; extern int g_debug; extern int g_reference; extern int g_stageMask; extern int g_rowMode; extern int g_fill2; }
 
 namespace {
 
@@ -175,6 +175,7 @@ void makeNegative(int type, std::mt19937& rng, std::vector<uint8_t>& y8, int w, 
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (std::getenv("QRMESH")) qr::g_meshFallback = std::atoi(std::getenv("QRMESH"));  // A/B of the mesh fallback
   int N = 100, NNEG = 2000;
   bool perfOnly = false, noPerf = false;
   const char* only = nullptr;

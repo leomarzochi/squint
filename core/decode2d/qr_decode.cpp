@@ -23,6 +23,12 @@ namespace se {
 namespace qr {
 int g_debug = 0;  // diagnostics for tests/qr_bench (printf traces), 0 in production
 int g_eraseSteps = 3;  // erasure-count steps between the forced erasures and the max (experiments)
+#ifndef SE_QR_MESH_FALLBACK
+#define SE_QR_MESH_FALLBACK 1
+#endif
+int g_meshFallback = SE_QR_MESH_FALLBACK;  // non-planar mesh fallback (effort >= 1); A/B and test hook
+int g_meshVariants = 2;   // cap on mesh fits per (orientation, version) (A/B hook); qrMeshVariants() is the max
+int g_meshOnly = 0;  // debug: only the mesh attempts (dev tools)
 int g_noTimingMaxVersion = 20;  // estimated version from which a candidate needs a timing pattern
 DecodeStats g_stats;
 namespace {
@@ -327,6 +333,16 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
   for (int i = 0; i < 4; ++i) {
     found[i] = (opt.effort >= 2 || i != 2) && qr::findFinderNear(frame, pred[i].x, pred[i].y, m, radius, &hit[i]);
   }
+  // live effort 1 without the TL/TR/BL triple (2-finder candidate, often the wrong side guess on a
+  // bent label): search the missing corners, BR included, at the effort-2 radius. Bent clip reads
+  // live. Live only: in stills the bar-pattern fakes of Code 128 images pay for it (c128 p95 +12 %).
+  if (opt.effort == 1 && opt.timeUp && !(found[0] && found[1] && found[3]))
+    for (int i = 0; i < 4; ++i)
+      if (!found[i]) found[i] = qr::findFinderNear(frame, pred[i].x, pred[i].y, m, 3.0f, &hit[i]);
+  // live (deadline set), effort 2, no finder at any corner (ML-only box): 4 orientations x versions
+  // x variants on a quad that is not a QR, ~5 ms, 0 hits on the clips. The freed time reads blurred
+  // codes earlier (qr-motion-blur-settle f2fr 19 -> 2). Still images keep the full search.
+  if (opt.effort >= 2 && opt.timeUp && !(found[0] || found[1] || found[2] || found[3])) return res;
   // orientation hypotheses
   int rot[4], nrot = 0;
   {
@@ -345,6 +361,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
   }
 
   float bestFmtQuality = -1;
+  int meshHyp = 0;  // (orientation, version) hypotheses that ran the mesh fallback (cost cap: 1 per call)
   for (int h = 0; h < nrot; ++h) {
     const int r = rot[h];
     const int iTL = r, iTR = (r + 1) & 3, iBL = (r + 3) & 3;
@@ -414,6 +431,19 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
     for (int vi = 0; vi < nv; ++vi) {
       int v = versions[vi];
       if (triedV[v]) continue;
+      // non-planar mesh fallback: once per (orientation, version), 3 real finders, v <= 10
+      const bool canMesh = qr::g_meshFallback && opt.effort >= 1 && found[iTL] && found[iTR] && found[iBL];
+      int meshV = qr::g_meshOnly && canMesh && v <= 10 ? 0 : -1;  // mesh variant, -1 = homography sampling
+      if (qr::g_meshOnly && meshV < 0) continue;
+      bool meshGrid = true;  // homography grid has few erasures (glare is photometric: the mesh cannot help)
+      // next mesh variant, if allowed (starts a new hypothesis when meshV < 0)
+      auto nextMesh = [&]() {
+        if (!canMesh || !meshGrid || v > 10 || meshV + 1 >= std::min(qr::g_meshVariants, qrMeshVariants())) return false;
+        if (meshV < 0 && meshHyp >= 1) return false;
+        if (meshV < 0) ++meshHyp;
+        ++meshV;
+        return true;
+      };
       for (int pass = 0; pass < 2; ++pass) {  // pass 1: re-sample with the decoded version info
         if (timeUp(opt)) { res.status = Status::OutOfBudget; return res; }
         triedV[v] = true;
@@ -421,22 +451,38 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         sp.effort = opt.effort;
         sp.glareMask = glareMask;
         sp.autoGlare = opt.autoGlare;
+        sp.mesh = meshV >= 0;
+        sp.meshVariant = meshV < 0 ? 0 : meshV;
+        sp.timeUp = opt.timeUp;
+        sp.timeUpCtx = opt.timeUpCtx;
         QrGrid grid;
         QSTAT(qr::g_stats.samples[0]);
         if (!sampleQrGrid(frame, f, v, sp, S.sample, S.sampleBytes, &grid)) { if (qr::g_debug) std::printf("  rot%d v%d: sample failed\n", r, v); break; }
+        if (meshV < 0) {
+          int ne = 0;
+          for (int i = 0; i < grid.dim * grid.dim; ++i) ne += grid.erased[i] != 0;
+          meshGrid = ne * 50 < grid.dim * grid.dim;
+        }
         GridView g0{grid.soft, grid.erased, grid.dim, false}, g1{grid.soft, grid.erased, grid.dim, true};
         FormatResult f0 = decodeFormat(g0), f1 = decodeFormat(g1);
         const bool mir = f1.cost < f0.cost;
         const FormatResult& fr = mir ? f1 : f0;
         const GridView& g = mir ? g1 : g0;
-        if (qr::g_debug) std::printf("  rot%d v%d: fmt ok=%d ec=%d mask=%d cost=%.2f mir=%d align=%d timing=%d/%d q=%.2f contrast=%.1f found=%d%d%d%d\n", r, v, fr.ok, fr.ec, fr.mask, fr.cost, mir, grid.alignFound, grid.timingRow, grid.timingCol, grid.timingQuality, grid.contrast, found[0], found[1], found[2], found[3]);
+        if (qr::g_debug) std::printf("  rot%d v%d mesh%d: fmt ok=%d ec=%d mask=%d cost=%.2f mir=%d align=%d timing=%d/%d q=%.2f contrast=%.1f found=%d%d%d%d\n", r, v, meshV + 1, fr.ok, fr.ec, fr.mask, fr.cost, mir, grid.alignFound, grid.timingRow, grid.timingCol, grid.timingQuality, grid.contrast, found[0], found[1], found[2], found[3]);
+        if (qr::g_debug >= 2)
+          std::printf("  TRIPLE %.2f %.2f %.2f %.2f %.2f %.2f %.3f %.3f %.3f %.3f H %g %g %g %g %g %g %g %g %g\n", f.tl.x, f.tl.y, f.tr.x,
+                      f.tr.y, f.bl.x, f.bl.y, f.module, f.mTL, f.mTR, f.mBL, grid.H.m[0], grid.H.m[1], grid.H.m[2], grid.H.m[3], grid.H.m[4],
+                      grid.H.m[5], grid.H.m[6], grid.H.m[7], grid.H.m[8]);
         if (qr::g_debug >= 2 && (fr.ok || qr::g_debug >= 3))  // grid dump (rows top-down, '#' dark, '.' light, 'x' erased)
           for (int rr = 0; rr < g.dim; ++rr) {
             std::printf("  G ");
             for (int cc = 0; cc < g.dim; ++cc) std::putchar(g.e(rr, cc) ? 'x' : (g.s(rr, cc) > 0 ? '#' : '.'));
             std::printf("\n");
           }
-        if (!fr.ok) break;
+        if (!fr.ok) {
+          if (nextMesh()) { --pass; continue; }
+          break;
+        }
         if (v >= 7 && pass == 0) {
           const int vi2 = decodeVersionInfo(g);
           if (qr::g_debug) std::printf("  version info -> %d\n", vi2);
@@ -472,7 +518,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         }
         res.status = st;
         if (qr::g_debug) std::printf("  decodeCodewords status=%d\n", static_cast<int>(st));
-        if (opt.effort >= 1) {
+        if (opt.effort >= 1 && meshV < 0) {
           // re-sample variants: sharper footprint (small modules), module-grid deblur (defocus)
           static constexpr float kVar[3][2] = {{0.3f, 0.0f}, {0.4f, 0.8f}, {0.35f, 1.6f}};
           // (variants first: they hit ~3x more often than the anchor search and cost 3 samplings)
@@ -524,6 +570,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
                 }
           }
         }
+        if (nextMesh()) { --pass; continue; }
         break;
       }
     }

@@ -513,6 +513,7 @@ int main(int argc, char** argv) {
   if (getenv("NOTCH")) detail::g_c128Notch = atoi(getenv("NOTCH"));
   if (getenv("AXIS")) detail::g_linearAxis = atoi(getenv("AXIS"));
   if (getenv("STOPCHECK")) detail::g_stitchStopCheck = atoi(getenv("STOPCHECK"));
+  if (getenv("RECT")) detail::g_c128Rectify = atoi(getenv("RECT"));
   if (!std::strcmp(cmd, "rates"))
     return cmdRates(argc > 2 ? std::atoi(argv[2]) : 100, argc > 3 ? std::atoi(argv[3]) != 0 : true,
                     argc > 4 ? argv[4] : nullptr, argc > 5 ? std::atoi(argv[5]) : 1);

@@ -108,4 +108,14 @@ describe('beep', () => {
     expect(started).toBe(1); // only t=0 passes the cooldown filter
     delete (globalThis as { AudioContext?: unknown }).AudioContext;
   });
+  it('toScanResult maps a landscape frame onto a portrait video (iOS, no rotation metadata)', () => {
+    const base = { symbology: 'qr' as const, text: 't', bytes: new Uint8Array(), confidence: 1, trackId: 0, frameId: 1, timestamp: 0 };
+    // 1280x720 frame, point (100, 50) -> portrait 720x1280: x = 720 - 50, y = 100
+    const r = toScanResult({ ...base, quad: [100, 50, 200, 50, 200, 150, 100, 150], fw: 1280, fh: 720 }, 1, 720, 1280);
+    expect(r.quad[0]).toEqual({ x: 670, y: 100 });
+    expect(r.quad[2]).toEqual({ x: 570, y: 200 });
+    // same orientation, different size: plain scale
+    expect(toScanResult({ ...base, quad: [100, 50, 0, 0, 0, 0, 0, 0], fw: 1280, fh: 720 }, 1, 640, 360).quad[0]).toEqual({ x: 50, y: 25 });
+  });
+
 });

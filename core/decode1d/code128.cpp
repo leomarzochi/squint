@@ -279,6 +279,8 @@ struct PassResult {
   float minMargin = 0;
   int startCode = 0;       // full only
   int nSym = 0;            // data symbols, in traversal order (FromStop: checksum first)
+  int ckN = 0, ckStart = 0;  // cheapest complete structure (anchor .. terminal + quiet zones) whose checksum
+                             // failed: its data symbol count and start code (N / start evidence, agent C)
   uint8_t sym[kC128MaxSymbols];
   float symCost[kC128MaxSymbols];
 };
@@ -314,6 +316,8 @@ SE_NOINLINE void beamPass(const Edges& ev, const TableSet& T, Mode mode, const C
   best->any = false;
   best->full = false;
   best->checksumFailed = false;
+  best->ckN = best->ckStart = 0;
+  float bestCkCost = 1e30f;
   int bestPartialDepth = 0;
   float bestPartialCost = 1e30f;
   float bestFullCost = 1e30f;
@@ -403,6 +407,7 @@ SE_NOINLINE void beamPass(const Edges& ev, const TableSet& T, Mode mode, const C
               const bool ck = checksumOk(startCode, fwdCodes, st.n);
               if (!ck) {
                 best->checksumFailed = true;
+                if (total < bestCkCost) bestCkCost = total, best->ckN = st.n, best->ckStart = startCode;
                 continue;
               }
               uint8_t codes[kC128MaxSymbols + 2];
@@ -674,6 +679,100 @@ SE_NOINLINE void envelope(const float* s, const uint8_t* m, int n, int W, float*
       out[i] = s[dq[head]];
     }
   }
+}
+
+// Glare polarity flip (agent C): glossy ink reflects brighter than the paper on part of the code, so bars
+// there are light. The paper level R(i) is a line fit (iterated on the samples near it, seeded at the
+// histogram mode, see below; both over [fa, fb): the candidate's own span). Where the local min (window 2 W + 1) is near R and the local range is large (light bars
+// on paper), the profile is folded about that local min (the paper between the bars): p -> lo - |p - lo|,
+// so those bars become dark; elsewhere (dark bars, flat paper / quiet zones) it is left as is. Only when the
+// line has both clearly light and clearly dark excursions (>= 3% of the samples each); returns false
+// (profile untouched) otherwise. Mixed windows (light and dark bars): see below. hi / lo / dq: n-sample
+// scratch.
+SE_NOINLINE bool rectifyProfile(float* p, const uint8_t* m, int n, int fa, int fb, float sigP, int W, float* hi,
+                                float* lo, int32_t* dq) {
+  if (n < 64 || fb - fa < 64) return false;
+  int hist[64] = {};
+  for (int i = fa; i < fb; ++i)
+    if (m[i] != 1) ++hist[std::clamp(int(p[i]) >> 2, 0, 63)];
+  // seed: histogram mode; if that is in the darkest third (flat dark bars of a dense code), the mode above
+  // the median instead (a brighter quiet zone would win above the median on real frames)
+  int tot = 0, med = 0, p33 = 0, mb = 0;
+  for (int b = 0; b < 64; ++b) tot += hist[b], mb = hist[b] > hist[mb] ? b : mb;
+  for (int acc = 0; p33 < 63 && (acc += hist[p33]) * 3 < tot;) ++p33;
+  for (int acc = 0; med < 63 && (acc += hist[med]) * 2 < tot;) ++med;
+  if (mb < p33) {
+    mb = med;
+    for (int b = med + 1; b < 64; ++b) mb = hist[b] > hist[mb] ? b : mb;
+  }
+  const float band = std::max(12.f, 4.f * sigP);
+  double c0 = 4.0 * mb + 2.0, c1 = 0;  // R(t) = c0 + c1 t, t in [-1, 1]
+  const double ti = 2.0 / (n - 1);
+  for (int it = 0; it < 3; ++it) {
+    double s0 = 0, s1 = 0, s2 = 0, y0 = 0, y1 = 0;
+    for (int i = fa; i < fb; ++i) {
+      if (m[i] == 1) continue;
+      const double t = i * ti - 1.0;
+      if (std::fabs(p[i] - (c0 + c1 * t)) >= band) continue;
+      s0 += 1, s1 += t, s2 += t * t, y0 += p[i], y1 += p[i] * t;
+    }
+    const double det = s0 * s2 - s1 * s1;
+    if (s0 < 0.2 * (fb - fa) || det < 1e-9) return false;
+    c0 = (y0 * s2 - s1 * y1) / det;
+    c1 = (s0 * y1 - s1 * y0) / det;
+  }
+  // local paper level: per block of ~9 modules, the mean of the samples near the line fit (paper between the
+  // bars drifts by more than the band over a code), linear between block centres
+  constexpr int kMaxBlk = 256;
+  const int B = std::max(2 * W, (n + kMaxBlk - 1) / kMaxBlk);
+  const int nb = (n + B - 1) / B;
+  float blk[kMaxBlk];
+  for (int k = 0; k < nb; ++k) {
+    float sum = 0;
+    int cnt = 0;
+    for (int i = k * B; i < std::min(n, (k + 1) * B); ++i) {
+      const float R = float(c0 + c1 * (i * ti - 1.0));
+      if (m[i] != 1 && std::fabs(p[i] - R) < band) sum += p[i], ++cnt;
+    }
+    blk[k] = cnt * 8 >= B ? sum / cnt : float(c0 + c1 * ((k * B + 0.5 * B) * ti - 1.0));
+  }
+  auto Rl = [&](int i) {
+    const float x = (i + 0.5f) / B - 0.5f;
+    const int k = std::clamp(int(std::floor(x)), 0, nb - 1), k1 = std::min(k + 1, nb - 1);
+    const float f = std::clamp(x - k, 0.f, 1.f);
+    return blk[k] + f * (blk[k1] - blk[k]);
+  };
+  // light runs: maximal runs above the local paper level, no wider than ~5 modules (W ~ 4.5 modules), peaking
+  // more than D above it: light bars, or the light part of a bar whose polarity flips inside it. Folded about
+  // the paper level (2 R - p, continuous at the run ends). Wider runs are paper (a brighter quiet zone).
+  (void)hi, (void)lo, (void)dq;
+  const float D = 2 * band;
+  int nLight = 0, nDark = 0;
+  for (int pass = 0; pass < 2; ++pass) {
+    for (int i = 0; i < n;) {
+      const float Ri = Rl(i);
+      if (p[i] <= Ri) {
+        nDark += pass == 0 && m[i] != 1 && p[i] < Ri - D;
+        ++i;
+        continue;
+      }
+      int j = i;
+      float peak = 0;
+      while (j < n && p[j] > Rl(j)) peak = std::max(peak, p[j] - Rl(j)), ++j;
+      if (j - i <= W + W / 8 && peak > D)
+        for (int k = i; k < j; ++k) {
+          if (pass == 0) nLight += p[k] > Rl(k) + D;
+          else p[k] = 2 * Rl(k) - p[k];
+        }
+      i = j;
+    }
+    if (pass == 0) {
+      if (detail::g_code128Debug >= 2)
+        std::printf(" rectify n %d paper %.0f..%.0f band %.1f light %d dark %d\n", n, c0 - c1, c0 + c1, band, nLight, nDark);
+      if (nLight * 33 < n || nDark * 33 < n) return false;
+    }
+  }
+  return true;
 }
 
 // Moves each edge to the crossing of the local mid level (envelope midpoint) within the span
@@ -1177,6 +1276,7 @@ struct Record {
   uint8_t merges;
   uint8_t alts;
   uint8_t est;     // sigma index * 2 + edge method
+  uint8_t ckN, ckStart;  // PassResult::ckN / ckStart
   float minMargin;
   int16_t nSym;
   int16_t startCode;
@@ -1250,6 +1350,9 @@ namespace detail {
 int g_code128Debug = 0;
 int g_c128Notch = 0;  // off: +2 soak false reads per 100k (fake-code128), no real-clip read gained
 int g_stitchStopCheck = 1;
+int g_c128Erasure = 1;
+int g_c128Rectify = 0;
+void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&) = nullptr;
 
 int makeDogKernel(float sigma, float* k) {
   if (sigma < 0.3f) sigma = 0.3f;
@@ -1508,9 +1611,13 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     res.status = Status::InvalidArgument;
     return res;
   }
+  if (detail::g_code128Debug)
+    std::printf("c128 cand c=(%.1f,%.1f) a=%.3f u=[%.1f,%.1f] v=[%.1f,%.1f] mod=%.2f\n", cx, cy, cand.angleRad, ulo, uhi, vlo,
+                vhi, cand.moduleEstimatePx);
   const float modEst = cand.moduleEstimatePx > 0 ? cand.moduleEstimatePx : std::max(1.0f, len / 180.f);
   const float margin = std::max({opt.marginFrac * len, 14.f * modEst, 16.f});
-  const float u0 = ulo - margin, u1 = uhi + margin;
+  float u0 = ulo - margin;  // rectified variant: widened per line, restored after it
+  const float u1 = uhi + margin;
   // the localizer's module estimate is coarse (often 1.5-2x high), so sample finely and measure the
   // module on the first scanline
   float step = modEst >= 6.f ? 1.0f : 0.5f;
@@ -1591,10 +1698,12 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     }
     R.nSym = int16_t(r.nSym);
     R.startCode = int16_t(r.startCode);
+    R.ckN = uint8_t(r.ckN), R.ckStart = uint8_t(r.ckStart);
     auto toU = [&](float pos) { return trav > 0 ? u0 + pos * step : u0 + (float(n - 1) - pos) * step; };
     R.wAnchor = float(o) * toU(r.anchorPos);
     R.wEnd = r.full ? float(o) * toU(r.endPos) : 0.f;
     if (r.mode == Mode::FromStop && r.full) std::swap(R.wAnchor, R.wEnd);  // keep wAnchor = start side for full
+    if (detail::g_code128Debug > 1) std::printf("   anchor %.1f\n", R.wAnchor);
     R.unitPx = r.unit * step;
     R.cost = r.cost;
     R.maxDev = r.maxDev;
@@ -1603,6 +1712,9 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     return nRec++;
   };
 
+  const int nLine = n;
+  constexpr int kRectLines = 5;
+  int rectLines = 0;
   int linesDone = 0;
   // level 1 is the model-based step alone (the cascade runs level 0 first); it only needs the
   // module measurement from one edge-stage line
@@ -1636,6 +1748,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     }
     recLineStart = nRec;
     if (opt.timeUp && li > 0 && opt.timeUp(opt.timeUpCtx)) {
+      if (detail::g_code128Debug) std::printf(" timeUp at line %d\n", li);
       timedOut = true;
       break;
     }
@@ -1688,9 +1801,37 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       }
     }
 
+    // profile variants: 0 = as sampled, 1 = folded about the paper level (glare polarity flip, see
+    // rectifyProfile; only on lines with both light and dark bars, glare mask ignored)
+    for (int rv = 0; rv < (detail::g_c128Rectify && !opt.invertPolarity ? 2 : 1) && bestStrictRec < 0; ++rv) {
+    if (rv == 1) {
+      // only on code-like candidates (an anchored partial of >= 3 symbols so far), at most kRectLines lines
+      bool codeLike = false;
+      for (int i = 0; i < nRec && !codeLike; ++i) codeLike = recs[i].nSym >= 3 && !recs[i].full;
+      if (!codeLike || rectLines >= kRectLines) break;
+      ++rectLines;
+      // the localizer often covers only the dark-bar part: resample the line widened by the candidate
+      // length on both sides (same step), then fold it (profile untouched unless it has both polarities)
+      const int hw = std::max(4, int(4.5f * (moduleMeasured > 0 ? std::min(moduleMeasured, modEst) : modEst) / step));
+      int32_t* dq = reinterpret_cast<int32_t*>(tmp);
+      const int ext = std::min(int(len / step), (kC128MaxLineSamples - n) / 2);
+      LineGeom gw = g;
+      gw.ox -= dx * step * ext, gw.oy -= dy * step * ext, gw.n = n + 2 * ext;
+      sampleLine(frame, glareMask, gw, opt.rowsPerLine, prof, mask);
+      if (!rectifyProfile(prof, mask, gw.n, ext, ext + n, sigP, hw, envHi, envLo, dq)) break;
+      u0 -= step * ext, n = gw.n;
+      if (detail::g_code128Debug) std::printf(" line %d rectified n %d\n", li, n);
+      if (detail::g_code128Debug >= 4) {
+        std::printf(" rprof %d %.2f %.2f:", li, u0 - ulo, step);
+        for (int i = 0; i < n; ++i) std::printf(" %.0f", prof[i]);
+        std::printf("\n");
+      }
+      for (int i = 0; i < n; ++i) mask[i] = mask[i] == 2 ? 0 : mask[i];
+      buildPrefix();
+    }
     // mask modes: 0 = skip glare-masked samples, 1 = ignore the glare mask (bars often remain
     // visible at reduced contrast inside the glare halo)
-    for (int mm = 0; mm < (nGlare > 0 ? 2 : 1) && bestStrictRec < 0; ++mm) {
+    for (int mm = 0; mm < (nGlare > 0 && rv == 0 ? 2 : 1) && bestStrictRec < 0; ++mm) {
       if (mm == 1) {
         for (int i = 0; i < n; ++i) mask[i] = mask[i] == 2 ? 0 : mask[i];
         buildPrefix();
@@ -1762,6 +1903,8 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
         }
       }
     }
+    }
+    u0 = ulo - margin, n = nLine;
   }
   if (info) {
     info->linesTried = linesDone;
@@ -2067,16 +2210,20 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
         const float uRef = uS[nuS / 2];
         nE = 0;
         nu = 0;
+        uint32_t stopLines = 0;
         for (int i = 0; i < nRec; ++i) {
           const Record& R = recs[i];
           if (R.orient != o || !geoUse(R)) continue;
           if (R.mode == uint8_t(Mode::FromStop)) {
-            if (std::fabs(R.unitPx - uRef) > kStopUnitTol * uRef) continue;
+            // a stop anchor must be a real partial (>= 2 symbols) seen on >= 2 scanlines: a lone one is
+            // the last symbol of a stop-less pattern (soak seed 20261208, clip 2549)
+            if (R.nSym < 2 || R.merges > 1 || std::fabs(R.unitPx - uRef) > kStopUnitTol * uRef) continue;
             wE[nE++] = R.wAnchor;
+            stopLines |= 1u << R.line;
           }
           units[nu++] = R.unitPx;
         }
-        if (nE == 0) continue;
+        if (nE == 0 || __builtin_popcount(stopLines) < 2) continue;
         std::nth_element(units, units + nu / 2, units + nu);
         std::nth_element(wE, wE + nE / 2, wE + nE);
         const float unit = units[nu / 2];
@@ -2177,16 +2324,49 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
           std::memset(fv, 0, sizeof(float) * 2 * kC128AccPos * 103);
           float wS = 0, wE = 0, uS = 0, uE = 0;
           int nS = 0, nE2 = 0;
+          uint32_t stopLines = 0;
           int sv[3] = {0, 0, 0};
+          uint32_t ckLines[kC128AccPos + 1] = {};
+          // per side, the anchor position most records agree on (texture / glitter fakes a start or stop
+          // pattern elsewhere on the line: their partials would vote at shifted positions; agent C)
+          float ref[2] = {0, 0};
+          bool haveRef[2] = {false, false};
+          if (detail::g_c128Rectify) {
+            int best[2] = {0, 0};
+            for (int i = 0; i < nRec; ++i) {
+              const Record& R = recs[i];
+              if (R.orient != o || (R.est & 0x80) || R.full || R.nSym < 2) continue;
+              int sup = 0;
+              for (int k = 0; k < nRec; ++k) {
+                const Record& Q = recs[k];
+                if (Q.orient == o && !(Q.est & 0x80) && !Q.full && Q.mode == R.mode && Q.nSym >= 2 &&
+                    std::fabs(Q.wAnchor - R.wAnchor) <= 2.f * R.unitPx)
+                  sup += Q.nSym;
+              }
+              if (sup > best[R.mode]) best[R.mode] = sup, ref[R.mode] = R.wAnchor, haveRef[R.mode] = true;
+            }
+          }
+          auto atRef = [&](const Record& R) {
+            return !haveRef[R.mode] || std::fabs(R.wAnchor - ref[R.mode]) <= 2.f * R.unitPx;
+          };
           for (int i = 0; i < nRec; ++i) {
             const Record& R = recs[i];
-            if (R.orient != o || (R.est & 0x80) || R.full) continue;
+            if (R.orient != o || (R.est & 0x80) || R.full || R.mode != uint8_t(Mode::FromStart) || R.nSym < 2 ||
+                R.merges > 1 || !atRef(R))
+              continue;
+            wS += R.wAnchor, uS += R.unitPx, ++nS;
+          }
+          for (int i = 0; i < nRec; ++i) {
+            const Record& R = recs[i];
+            if (R.orient != o || (R.est & 0x80) || R.full || !atRef(R)) continue;
             const int side = R.mode == uint8_t(Mode::FromStart) ? 0 : 1;
-            if (R.nSym >= 2 && R.merges <= 1) {
-              if (side == 0) wS += R.wAnchor, uS += R.unitPx, ++nS;
-              else wE += R.wAnchor, uE += R.unitPx, ++nE2;
-            }
+            // stop anchors as in the stitch: unit agrees with the start side's, >= 2 scanlines (a lone one
+            // is the last symbol of a stop-less pattern + quiet zone: soak seed 20261208, clip 2549)
+            if (side == 1 && R.nSym >= 2 && R.merges <= 1 &&
+                (nS == 0 || std::fabs(R.unitPx - uS / nS) <= kStopUnitTol * (uS / nS) || !detail::g_stitchStopCheck))
+              wE += R.wAnchor, uE += R.unitPx, ++nE2, stopLines |= 1u << R.line;
             if (side == 0 && R.startCode >= kStartA && R.nSym >= 2 && R.symCost[0] >= kVoteMargin) sv[R.startCode - kStartA]++;
+            if (detail::g_c128Rectify && R.ckN >= 2 && R.ckN <= kC128AccPos) ckLines[R.ckN] |= 1u << R.line;
             for (int j = 0; j < R.nSym && j < kC128AccPos; ++j)
               if (R.symCost[j] >= kVoteMargin) fv[(side * kC128AccPos + j) * 103 + R.sym[j]] += std::min(1.f, R.symCost[j] / 2.f);
           }
@@ -2205,11 +2385,19 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
               A.w[side][j][bi] = uint16_t(std::min(60000.f, A.w[side][j][bi] + 16.f * std::min(b1, 2.f)));
               if (A.f[side][j][bi] < 255) ++A.f[side][j][bi];
             }
-          if (nS > 0 && nE2 > 0) {
+          if (nS > 0 && nE2 > 0 && (__builtin_popcount(stopLines) >= 2 || !detail::g_stitchStopCheck)) {
             const float unit = 0.5f * (uS / nS + uE / nE2);
             const float modules = (wE / nE2 - wS / nS) / unit;
             const int N = int(std::lround((modules - 13.f) / 11.f)) - 1;
             if (N >= 2 && N <= kC128AccPos && A.nHist[N] < 255) ++A.nHist[N];
+            if (detail::g_code128Debug) std::printf(" accN o=%d nS=%d nE=%d wS=%.1f wE=%.1f unit=%.2f N=%d\n", o, nS, nE2, wS / nS, wE / nE2, unit, N);
+          } else {
+            // no anchor geometry: N from complete structures whose checksum failed (most scanlines)
+            int ckN = 0;
+            for (int k = 2; k <= kC128AccPos; ++k)
+              if (__builtin_popcount(ckLines[k]) > __builtin_popcount(ckLines[ckN])) ckN = k;
+            if (ckN > 0 && A.nHist[ckN] < 255) ++A.nHist[ckN];
+            if (detail::g_code128Debug && ckN) std::printf(" accN o=%d from checksum-failed structures N=%d\n", o, ckN);
           }
         }
       }
@@ -2225,6 +2413,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       bool ok = N > 0 && nb >= 2 && scv >= 2;
       for (int k = 2; k <= kC128AccPos && ok; ++k)  // N must be unambiguous
         if (k != N && A.nHist[k] * 2 > nb) ok = false;
+      int erased = -1, erasedSym[103], nErasedSym = 0;  // one undecided position: checksum solve (below)
       if (ok) {
         codes[0] = uint8_t(sc);
         for (int p = 1; p <= N && (ok || detail::g_code128Debug > 1); ++p) {
@@ -2239,9 +2428,41 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             if (w > b1) b2 = b1, b1 = w, bi = sy, fb = fr;
             else if (w > b2) b2 = w;
           }
-          if (detail::g_code128Debug > 1) std::printf("  acc pos %d best %d w %.0f f %d second %.0f\n", p, bi, b1, fb, b2);
-          if (bi < 0 || fb < 3 || b1 < 2.f * b2 + 16.f) ok = false;
-          else codes[p] = uint8_t(bi);
+          if (detail::g_code128Debug > 1) {
+            std::printf("  acc pos %d best %d w %.0f f %d second %.0f [", p, bi, b1, fb, b2);
+            for (int sy = 0; sy < 103; ++sy) {
+              const int w = (p - 1 < kC128AccPos ? A.w[0][p - 1][sy] : 0) + (N - p < kC128AccPos ? A.w[1][N - p][sy] : 0);
+              const int fr = (p - 1 < kC128AccPos ? A.f[0][p - 1][sy] : 0) + (N - p < kC128AccPos ? A.f[1][N - p][sy] : 0);
+              if (w) std::printf(" %d:%d/%d", sy, w, fr);
+            }
+            std::printf(" ]\n");
+          }
+          if (bi >= 0 && fb >= 3 && b1 >= 2.f * b2 + 16.f) {
+            codes[p] = uint8_t(bi);
+          } else if (erased < 0 && detail::g_c128Erasure) {
+            // undecided (glare polarity flip): candidates = symbols that were some frame's best here >= 2x
+            erased = p;
+            for (int sy = 0; sy < 103; ++sy) {
+              int fr = 0;
+              if (p - 1 < kC128AccPos) fr += A.f[0][p - 1][sy];
+              if (N - p < kC128AccPos) fr += A.f[1][N - p][sy];
+              if (fr >= 2) erasedSym[nErasedSym++] = sy;
+            }
+          } else {
+            ok = false;
+          }
+        }
+        if (ok && erased > 0) {
+          // one erasure: the checksum fixes the symbol (no check left), so the solved symbol must also be
+          // one this position was read as; stricter evidence elsewhere (N, start, frames)
+          ok = nb >= 3 && scv >= 3 && A.nFrames >= 4;
+          int solved = -1;
+          for (int k = 0; k < nErasedSym && ok && solved < 0; ++k) {
+            codes[erased] = uint8_t(erasedSym[k]);
+            if (checksumOk(codes[0], codes + 1, N)) solved = erasedSym[k];
+          }
+          if (detail::g_code128Debug) std::printf(" accum erasure pos %d cands %d solved %d\n", erased, nErasedSym, solved);
+          ok = ok && solved >= 0;
         }
         int len;
         bool g, ri;
@@ -2251,7 +2472,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
           nCodes = N + 1;
           chosenOrient = (A.ax * dx + A.ay * dy) > 0 ? 1 : -1;
           accepted = true;
-          if (info) info->stitched = true, info->acceptPath = 4;
+          if (info) info->stitched = true, info->acceptPath = erased > 0 ? 5 : 4;
           if (detail::g_code128Debug) std::printf(" accum accept N=%d frames=%d\n", N, A.nFrames);
         }
       }
@@ -2322,6 +2543,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     else conf = std::min(0.9f, 0.6f + 0.1f * __builtin_popcount(fullLines));
     res.confidence = conf;
   }
+  if (detail::g_c128AcceptHook && info) detail::g_c128AcceptHook(res, *info);
   return res;
 }
 

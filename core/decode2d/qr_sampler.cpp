@@ -6,7 +6,7 @@
 
 #include "decode2d/qr_tables.h"
 #include <cstdio>
-namespace se { namespace qr { extern int g_debug; } }
+namespace se { namespace qr { extern int g_debug; const uint8_t* g_meshOracle = nullptr; } }  // oracle: dev-only truth grid
 
 namespace se {
 
@@ -184,6 +184,271 @@ bool timingOffsets(const ImageView& img, const Homography& H, int dim, bool hori
   return true;
 }
 
+// ---- non-planar warp mesh (fallback for bent / wrinkled codes, status/Y.md) -----------------
+// Nodes on a regular module-space lattice (2^k + 1 per side, spacing >= kMeshStep modules); module
+// centres are the bilinear interpolation of the 4 nodes of their cell. Nodes are fitted one by one,
+// growing out from the finders / alignment pattern (each node first moved by the mean
+// displacement of its fitted neighbours, so a smooth bend does not slip a whole module), by a
+// local grid search maximising a polarity-free score of the modules around the node:
+//   gridness  B / (B + W): between-module variance of the centre samples over the within-module
+//             variance (4 samples 0.3 module off the centre),
+//   + kw * correlation with the known function modules (finders, separators, timing, alignment,
+//             1-module quiet-zone ring), normalised by the global module contrast,
+//   + kb * border step (quiet zone brighter than the outermost data row / column).
+// The search is greedy, so one fit can land in a wrong basin; decodeQR tries a few variants of
+// the weights (kMeshVar) and lets RS decide. Cost ~4 dim^2 * evals * 5 bilinear samples per sweep.
+constexpr int kMeshMaxNodes = 17;  // per side: 2^k + 1, v <= 10 with spacing >= 3
+constexpr float kMeshStep = 3.0f;
+
+struct MeshCfg {
+  float kw, kb;  // known-module and border weights
+  int search;    // coarse search half-width (steps), then a 3x3 fine step
+};
+constexpr MeshCfg kMeshVar[] = {{0.5f, 0.5f, 2}, {0.7f, 0.5f, 2}, {0.5f, 0.5f, 3}, {0.5f, 0.25f, 2}};
+constexpr int kMeshVariants = sizeof(kMeshVar) / sizeof(kMeshVar[0]);
+
+struct Mesh {
+  int nn = 0;
+  float s = 1, is = 1;  // node spacing (modules) and its inverse
+  float x[kMeshMaxNodes * kMeshMaxNodes], y[kMeshMaxNodes * kMeshMaxNodes];
+  // module coords -> pixel (+ Jacobian columns d/du, d/dv)
+  void map(float u, float v, float* px, float* py, float* jxu, float* jyu, float* jxv, float* jyv) const {
+    const float fu = u * is, fv = v * is;
+    const int i = std::clamp(static_cast<int>(fu), 0, nn - 2), j = std::clamp(static_cast<int>(fv), 0, nn - 2);
+    const float a = fu - i, b = fv - j;
+    const int k = j * nn + i;
+    const float x00 = x[k], x10 = x[k + 1], x01 = x[k + nn], x11 = x[k + nn + 1];
+    const float y00 = y[k], y10 = y[k + 1], y01 = y[k + nn], y11 = y[k + nn + 1];
+    *px = (x00 * (1 - a) + x10 * a) * (1 - b) + (x01 * (1 - a) + x11 * a) * b;
+    *py = (y00 * (1 - a) + y10 * a) * (1 - b) + (y01 * (1 - a) + y11 * a) * b;
+    *jxu = ((x10 - x00) * (1 - b) + (x11 - x01) * b) * is;
+    *jyu = ((y10 - y00) * (1 - b) + (y11 - y01) * b) * is;
+    *jxv = ((x01 - x00) * (1 - a) + (x11 - x10) * a) * is;
+    *jyv = ((y01 - y00) * (1 - a) + (y11 - y10) * a) * is;
+  }
+};
+
+// qr::sampleBilinear without clamping: caller guarantees 1 <= x < w - 1, 1 <= y < h - 1.
+inline float bilinearFast(const ImageView& img, float x, float y) {
+  const float fx = x - 0.5f, fy = y - 0.5f;
+  const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+  const float ax = fx - ix, ay = fy - iy;
+  const uint8_t* r0 = img.row(iy) + ix;
+  const uint8_t* r1 = r0 + img.stride;
+  const float top = r0[0] + (r0[1] - r0[0]) * ax;
+  const float bot = r1[0] + (r1[1] - r1[0]) * ax;
+  return top + (bot - top) * ay;
+}
+
+// Known function module value: 1 dark, 0 light, -1 unknown (data / format / version).
+int knownModule(int r, int c, int dim, int version) {
+  auto finder = [](int rr, int cc) -> int {  // rr, cc relative to the finder's top-left, -1..7
+    if (rr < 0 || cc < 0 || rr > 6 || cc > 6) return 0;  // separator
+    const int ring = std::max(std::abs(rr - 3), std::abs(cc - 3));
+    return ring == 2 ? 0 : 1;
+  };
+  if (r <= 7 && c <= 7) return finder(r, c);
+  if (r <= 7 && c >= dim - 8) return finder(r, c - (dim - 7));
+  if (r >= dim - 8 && c <= 7) return finder(r - (dim - 7), c);
+  if (r == dim - 8 && c == 8) return 1;  // dark module
+  if (r == 6 && c >= 8 && c < dim - 8) return (c & 1) ? 0 : 1;
+  if (c == 6 && r >= 8 && r < dim - 8) return (r & 1) ? 0 : 1;
+  const uint8_t* ac;
+  const int na = qr::numAlignCenters(version, &ac);
+  for (int i = 0; i < na; ++i)
+    for (int j = 0; j < na; ++j) {
+      if ((i == 0 && j == 0) || (i == 0 && j == na - 1) || (i == na - 1 && j == 0)) continue;
+      const int dr = r - ac[j], dc = c - ac[i];
+      if (std::abs(dr) <= 2 && std::abs(dc) <= 2) return std::max(std::abs(dr), std::abs(dc)) == 1 ? 0 : 1;
+    }
+  return -1;
+}
+
+// Score of the modules in node cells [i0,i1) x [j0,j1) (cell units). pol: +1 dark-on-light,
+// gstd: global module contrast (std of the module centres).
+float meshScore(const ImageView& img, const Mesh& M, int dim, const int8_t* known, int i0, int i1, int j0, int j1,
+                float pol, float gstd, const MeshCfg& cfg) {
+  // cells on the symbol border also cover the 1-module quiet-zone ring (known light)
+  const int nc = M.nn - 1;
+  const int c0 = i0 == 0 ? -1 : static_cast<int>(std::ceil(i0 * M.s - 0.5f));
+  const int c1 = i1 == nc ? dim + 1 : std::min(dim, static_cast<int>(std::ceil(i1 * M.s - 0.5f)));
+  const int r0 = j0 == 0 ? -1 : static_cast<int>(std::ceil(j0 * M.s - 0.5f));
+  const int r1 = j1 == nc ? dim + 1 : std::min(dim, static_cast<int>(std::ceil(j1 * M.s - 0.5f)));
+  float sc = 0, sc2 = 0, sw = 0, sk = 0;
+  int n = 0, nk = 0, nl = 0;
+  constexpr float o = 0.3f;
+  for (int r = r0; r < r1; ++r)
+    for (int c = c0; c < c1; ++c) {
+      float x, y, a, b, e, f;
+      M.map(c + 0.5f, r + 0.5f, &x, &y, &a, &b, &e, &f);
+      float v, s1, s2, s3, s4;
+      const float rx = o * (std::fabs(a) + std::fabs(e)), ry = o * (std::fabs(b) + std::fabs(f));
+      if (x - rx >= 1 && y - ry >= 1 && x + rx < img.w - 1 && y + ry < img.h - 1) {
+        v = bilinearFast(img, x, y);
+        s1 = bilinearFast(img, x + o * a, y + o * b) - v;
+        s2 = bilinearFast(img, x - o * a, y - o * b) - v;
+        s3 = bilinearFast(img, x + o * e, y + o * f) - v;
+        s4 = bilinearFast(img, x - o * e, y - o * f) - v;
+      } else {
+        v = qr::sampleBilinear(img, x, y);
+        s1 = qr::sampleBilinear(img, x + o * a, y + o * b) - v;
+        s2 = qr::sampleBilinear(img, x - o * a, y - o * b) - v;
+        s3 = qr::sampleBilinear(img, x + o * e, y + o * f) - v;
+        s4 = qr::sampleBilinear(img, x - o * e, y - o * f) - v;
+      }
+      sw += 0.25f * (s1 * s1 + s2 * s2 + s3 * s3 + s4 * s4);
+      sc += v;
+      sc2 += v * v;
+      const bool in = r >= 0 && c >= 0 && r < dim && c < dim;
+      const int k = !in ? 0 : qr::g_meshOracle ? qr::g_meshOracle[r * dim + c] : known[r * dim + c];
+      if (k >= 0) {
+        sk += k ? -v : v;
+        ++nk;
+        nl += k == 0;
+      }
+      ++n;
+    }
+  if (n < 2) return 0;
+  const float mu = sc / n, B = std::max(0.0f, sc2 / n - mu * mu), W = sw / n;
+  float score = B / (B + W + 1.0f);
+  // symbol border: the outermost module row / column holds dark modules, the quiet zone does not
+  // (anchors the border against a whole-module slip; finder segments excluded)
+  if (i0 == 0 || j0 == 0 || i1 == nc || j1 == nc) {
+    float se = 0;
+    int ne = 0;
+    auto edge = [&](float u, float v, float du, float dv) {  // du, dv: outward unit step
+      float x, y, a, b, e, f, xq, yq;
+      M.map(u, v, &x, &y, &a, &b, &e, &f);
+      M.map(u + du, v + dv, &xq, &yq, &a, &b, &e, &f);
+      se += qr::sampleBilinear(img, xq, yq) - qr::sampleBilinear(img, x, y);
+      ++ne;
+    };
+    if (j0 == 0)
+      for (int c = std::max(c0, 8); c < std::min(c1, dim - 8); ++c) edge(c + 0.5f, 0.5f, 0, -1);
+    if (j1 == nc)
+      for (int c = std::max(c0, 8); c < std::min(c1, dim); ++c) edge(c + 0.5f, dim - 0.5f, 0, 1);
+    if (i0 == 0)
+      for (int r = std::max(r0, 8); r < std::min(r1, dim - 8); ++r) edge(0.5f, r + 0.5f, -1, 0);
+    if (i1 == nc)
+      for (int r = std::max(r0, 8); r < std::min(r1, dim); ++r) edge(dim - 0.5f, r + 0.5f, 1, 0);
+    if (ne >= 2) score += cfg.kb * pol * se / (ne * 2 * gstd + 1.0f);
+  }
+  if (nk) {  // known modules: mean(light) - mean(dark) around the patch mean
+    const float kk = (sk - (nl - (nk - nl)) * mu) / (nk * gstd + 1.0f);
+    score += cfg.kw * pol * kk * std::min(1.0f, nk / 6.0f);
+  }
+  return score;
+}
+
+// One sweep over all nodes, in order of distance to the anchors. x0/y0: homography positions.
+// predict (first sweep): each node first moves by the mean displacement of its fitted neighbours.
+bool refineMesh(const ImageView& img, Mesh& M, int dim, const int8_t* known, float pol, float gstd, const float* x0,
+                const float* y0, const float (*anchor)[2], int nAnchor, float range, bool predict, const MeshCfg& cfg,
+                const QrSampleParams& p) {
+  const int nn = M.nn, nNodes = nn * nn;
+  int order[kMeshMaxNodes * kMeshMaxNodes];
+  float dist[kMeshMaxNodes * kMeshMaxNodes];
+  for (int k = 0; k < nNodes; ++k) {
+    const float u = (k % nn) * M.s, v = (k / nn) * M.s;
+    float d = 1e9f;
+    for (int q = 0; q < nAnchor; ++q) d = std::min(d, std::hypot(u - anchor[q][0], v - anchor[q][1]));
+    dist[k] = d;
+    order[k] = k;
+  }
+  std::sort(order, order + nNodes, [&](int a, int b) { return dist[a] < dist[b] || (dist[a] == dist[b] && a < b); });
+  bool done[kMeshMaxNodes * kMeshMaxNodes] = {};
+  constexpr float kSmooth = 0.05f;  // per module^2 of move from the start position
+  for (int t = 0; t < nNodes; ++t) {
+    const int k = order[t], i = k % nn, j = k / nn;
+    if (p.timeUp && (t & 7) == 0 && p.timeUp(p.timeUpCtx)) return false;
+    if (predict) {
+      float dx = 0, dy = 0;
+      int m = 0;
+      for (int dj = -1; dj <= 1; ++dj)
+        for (int di = -1; di <= 1; ++di) {
+          const int ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= nn || jj >= nn || !done[jj * nn + ii]) continue;
+          dx += M.x[jj * nn + ii] - x0[jj * nn + ii];
+          dy += M.y[jj * nn + ii] - y0[jj * nn + ii];
+          ++m;
+        }
+      if (m) { M.x[k] = x0[k] + dx / m; M.y[k] = y0[k] + dy / m; }
+    }
+    // module axes at the node (from the homography)
+    const int ia = std::min(i, nn - 2), ja = std::min(j, nn - 2);
+    const int ka = ja * nn + ia;
+    const float eux = (x0[ka + 1] - x0[ka]) * M.is, euy = (y0[ka + 1] - y0[ka]) * M.is;
+    const float evx = (x0[ka + nn] - x0[ka]) * M.is, evy = (y0[ka + nn] - y0[ka]) * M.is;
+    const int i0 = std::max(0, i - 1), i1 = std::min(nn - 1, i + 1), j0 = std::max(0, j - 1),
+              j1 = std::min(nn - 1, j + 1);
+    const float px = M.x[k], py = M.y[k];
+    float bestS = -1e9f, ba = 0, bb = 0;
+    const int L0 = cfg.search;
+    for (int stage = 0; stage < 2; ++stage) {
+      const float step = stage == 0 ? range / L0 : range / (2 * L0);
+      const float ca = ba, cb = bb;
+      const int lim = stage == 0 ? L0 : 1;
+      for (int sb = -lim; sb <= lim; ++sb)
+        for (int sa = -lim; sa <= lim; ++sa) {
+          if (stage == 1 && sa == 0 && sb == 0) continue;  // already scored
+          const float a = ca + sa * step, b = cb + sb * step;
+          M.x[k] = px + a * eux + b * evx;
+          M.y[k] = py + a * euy + b * evy;
+          const float sc = meshScore(img, M, dim, known, i0, i1, j0, j1, pol, gstd, cfg) - kSmooth * (a * a + b * b);
+          if (sc > bestS) { bestS = sc; ba = a; bb = b; }
+        }
+    }
+    M.x[k] = px + ba * eux + bb * evx;
+    M.y[k] = py + ba * euy + bb * evy;
+    done[k] = true;
+  }
+  return true;
+}
+
+// Fits M (M.nn, M.s set) from the homography: one predicting sweep (+-0.6 module), one refining
+// sweep (+-0.35). known: dim*dim scratch.
+bool fitMesh(const ImageView& img, Mesh& M, int dim, int version, const Homography& H, int8_t* known, float alignUV,
+             const MeshCfg& cfg, const QrSampleParams& p) {
+  for (int r = 0; r < dim; ++r)
+    for (int c = 0; c < dim; ++c) known[r * dim + c] = static_cast<int8_t>(knownModule(r, c, dim, version));
+  const float anchor[4][2] = {{3.5f, 3.5f}, {dim - 3.5f, 3.5f}, {3.5f, dim - 3.5f}, {alignUV, alignUV}};
+  const int nAnchor = alignUV > 0 ? 4 : 3;
+  const int nn = M.nn;
+  float x0[kMeshMaxNodes * kMeshMaxNodes], y0[kMeshMaxNodes * kMeshMaxNodes];
+  for (int j = 0; j < nn; ++j)
+    for (int i = 0; i < nn; ++i) {
+      double x, y;
+      H.map(i * M.s, j * M.s, &x, &y);
+      M.x[j * nn + i] = x0[j * nn + i] = static_cast<float>(x);
+      M.y[j * nn + i] = y0[j * nn + i] = static_cast<float>(y);
+    }
+  float gstd;
+  {  // global module contrast (std of the module centres under the homography)
+    double sc = 0, sc2 = 0;
+    for (int r = 0; r < dim; ++r)
+      for (int c = 0; c < dim; ++c) {
+        double x, y;
+        H.map(c + 0.5, r + 0.5, &x, &y);
+        const float v = qr::sampleBilinear(img, static_cast<float>(x), static_cast<float>(y));
+        sc += v;
+        sc2 += v * v;
+      }
+    const double n = static_cast<double>(dim) * dim, mu = sc / n;
+    gstd = static_cast<float>(std::sqrt(std::max(1.0, sc2 / n - mu * mu)));
+  }
+  // polarity from the known modules over the whole symbol (gridness and border terms cancel)
+  const float pol = meshScore(img, M, dim, known, 0, nn - 1, 0, nn - 1, 1.0f, gstd, cfg) >=
+                            meshScore(img, M, dim, known, 0, nn - 1, 0, nn - 1, -1.0f, gstd, cfg) ? 1.0f : -1.0f;
+  if (!refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.6f, true, cfg, p)) return false;
+  // planar code (or photometric damage): few nodes leave the homography, the mesh would resample the same grid
+  const float mod = std::hypot(x0[1] - x0[0], y0[1] - y0[0]) / M.s, lim2 = 0.4f * 0.4f * mod * mod;
+  int off = 0;
+  for (int k = 0; k < nn * nn; ++k) off += (M.x[k] - x0[k]) * (M.x[k] - x0[k]) + (M.y[k] - y0[k]) * (M.y[k] - y0[k]) > lim2;
+  if (qr::g_debug >= 2) std::printf("  mesh: %d/%d nodes > 0.4 module off H\n", off, nn * nn);
+  if (off < nn) return false;
+  return refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.35f, false, cfg, p);
+}
+
 }  // namespace
 
 int estimateQrVersion(const QrFinderTriple& f, float* dimOut) {
@@ -194,6 +459,8 @@ int estimateQrVersion(const QrFinderTriple& f, float* dimOut) {
   const int v = static_cast<int>(std::lround((dim - 17) / 4));
   return std::clamp(v, 1, qr::kMaxVersion);
 }
+
+int qrMeshVariants() { return kMeshVariants; }
 
 size_t qrSampleScratchBytes(int version) {
   const size_t n = static_cast<size_t>(qr::dimForVersion(version)) * qr::dimForVersion(version);
@@ -334,6 +601,26 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
     }
   }
 
+  // --- optional non-planar mesh (replaces H + timing offsets + residual field)
+  Mesh mesh;
+  if (p.mesh) {
+    mesh.nn = 3;  // 2^k + 1 nodes per side, spacing >= ~kMeshStep modules
+    while ((2 * mesh.nn - 2) * kMeshStep <= dim + 0.5f * kMeshStep) mesh.nn = 2 * mesh.nn - 1;
+    if (mesh.nn > kMeshMaxNodes || p.meshVariant < 0 || p.meshVariant >= kMeshVariants) return false;
+    mesh.s = d / (mesh.nn - 1);
+    mesh.is = 1.0f / mesh.s;
+    const uint8_t* acm;
+    const int nam = qr::numAlignCenters(version, &acm);
+    if (!fitMesh(frame, mesh, dim, version, H, soft, alignFound && nam > 0 ? acm[nam - 1] + 0.5f : -1.0f,
+                 kMeshVar[p.meshVariant], p))
+      return false;  // deadline
+    if (qr::g_debug >= 3) {
+      std::printf("  MESH %d %g", mesh.nn, mesh.s);
+      for (int k = 0; k < mesh.nn * mesh.nn; ++k) std::printf(" %.2f %.2f", mesh.x[k], mesh.y[k]);
+      std::printf("\n");
+    }
+  }
+
   // --- soft sampling
   const float h = p.footprint * 0.5f;
   static constexpr float kW[3] = {1, 2, 1};
@@ -345,7 +632,7 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
     for (int c = 0; c < dim; ++c) {
       const float u0 = c + 0.5f + colOff[c], v0 = r + 0.5f + rowOff[r];
       double ox = 0, oy = 0;
-      if (useResidual) {
+      if (useResidual && !p.mesh) {
         double sw = 0;
         for (int k = 0; k < nc; ++k) {
           const double du = cu[k] - u0, dv = cv[k] - v0;
@@ -361,12 +648,20 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
       int glare = 0, sat = 0;
       bool oof = false;
       // centre + local Jacobian of H (footprint is small, affine is exact enough)
-      const double* m = H.m;
-      const double wq = m[6] * u0 + m[7] * v0 + m[8];
-      const double iw = 1.0 / wq;
-      const double xc = (m[0] * u0 + m[1] * v0 + m[2]) * iw, yc = (m[3] * u0 + m[4] * v0 + m[5]) * iw;
-      const double jxu = (m[0] - xc * m[6]) * iw * h, jxv = (m[1] - xc * m[7]) * iw * h;
-      const double jyu = (m[3] - yc * m[6]) * iw * h, jyv = (m[4] - yc * m[7]) * iw * h;
+      double xc, yc, jxu, jxv, jyu, jyv;
+      if (p.mesh) {
+        float fx, fy, a, b, e, g;
+        mesh.map(c + 0.5f, r + 0.5f, &fx, &fy, &a, &b, &e, &g);
+        xc = fx; yc = fy; jxu = a * h; jyu = b * h; jxv = e * h; jyv = g * h;
+      } else {
+        const double* m = H.m;
+        const double wq = m[6] * u0 + m[7] * v0 + m[8];
+        const double iw = 1.0 / wq;
+        xc = (m[0] * u0 + m[1] * v0 + m[2]) * iw;
+        yc = (m[3] * u0 + m[4] * v0 + m[5]) * iw;
+        jxu = (m[0] - xc * m[6]) * iw * h; jxv = (m[1] - xc * m[7]) * iw * h;
+        jyu = (m[3] - yc * m[6]) * iw * h; jyv = (m[4] - yc * m[7]) * iw * h;
+      }
       for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i) {
           const double x = xc + ox + i * jxu + j * jxv;

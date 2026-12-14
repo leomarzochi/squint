@@ -106,3 +106,38 @@ Tuning I made after looking: a higher default print contrast (0.75–0.93), fewe
 - **Coordinator:** `.gitignore` ignores `bench/datasets/`, which hides `bench/datasets/LICENSES.md`. Please add `!bench/datasets/LICENSES.md`.
 - **Agent A:** for still-image parity with the baseline, consider documenting that `se_decode_image` uses tryDenoise and maxSymbols = 1 (it is a +0.4 pt read-rate difference from vanilla). Linking `se_api` propagates `-fno-exceptions` PUBLIC to consumers; se-bench works around this with `-fexceptions` on its zxing adapter.
 - **Agents D/E:** `bench/run.sh --suite quick --engine ours` (builds SE_MODULES=all). For quick iteration add `--buckets dark-0.15,glare-large`.
+
+## Wave 7 (agent C): Code 128 glare polarity flip (Qr_glare 52-20 / 55-55)
+Build build/C-native. Scratch tools: scratchpad/C/tool (cr = clip_replay + env RECT/ERAS/DBG, clipdiag + RECT).
+- New flag `detail::g_c128Rectify` (default 0). Off = old behaviour (only diff: beamPass also records ckN/ckStart).
+- rectifyProfile: paper level = line fit (seed: hist mode; mode above median if mode in darkest third) + per-block
+  local paper; light runs above paper (<= ~5 modules, peak > 2 band) folded 2R - p -> all bars dark. Needs >= 3%
+  light-bar and dark-bar samples, else no-op.
+- Rectified variant per line (rv=1): line resampled widened by candidate len each side (localizer covers dark part
+  only), glare mask ignored; only on code-like cands (partial >= 3 sym), max 5 lines/call.
+- Accumulator (flag only): N vote from checksum-failed complete structures (stop..start + QZ) when no anchor geometry;
+  per-side anchor consensus (votes only from anchors within 2 units of the best-supported anchor). ckStart votes
+  tried + dropped (gave wrong start A).
+- Test: "code128 glare polarity flip" (synthetic light bars on 60%, cand on dark part): off no read, on reads.
+- Debug: cand geometry, rectify stats, anchor, rprof (DBG>=4), acc pos lists, timeUp line.
+
+Results (real clips, live):
+- 55-55, budget 200 NODROP: all positions decisive except pos 3 (Q=49 almost never read; transition bar half
+  dark/half light). Reads LVQG42389 when pos 3 ends undecided (erasure path 5): 1 of 3 runs; budget 30: 1 of ~8
+  runs (f28 / f20). Wrong: 0.
+- 52-20: pos 1-4 (start side) now read via fold, pos 7-10 from stop; pos 5 weak, pos 6 ('2'=18) never read -> NO.
+- Budget 30 is the limiter: rv=1 costs ~1.7x per candidate (cands/clip 253 -> 147-192), more timeUps, accum
+  skips timed-out calls. Machine load 40-100 during all runs: live numbers noisy.
+- Blocker: transition symbol is never read by any line/frame -> checksum solve unverifiable (seen>=2 rule). Next:
+  model-fit verification of the checksum-solved symbol against the edges with the module grid anchored from both sides.
+
+Gates: test_decode1d 18/18 (new test incl). ctest full: test_api live-budget check (api_test:300) failed once at
+load 97 (known flaky, X). Soak RECT=1 seeds 20261206-08: started, NOT finished at handback. WASM simd-st and quick
+bench A/B: NOT run. Flag stays default 0.
+
+## Requests
+- Coordinator: finish soak RECT=1 (scratchpad/C/tool/soak_rect.txt), WASM simd-st + quick A/B before any default flip.
+- Soak RECT=1 seed 20261208 (100k, clipdiag 30 ms, 3 thr): 2 false. clip 1101 = zxing ROI src4 (known, not C128).
+  clip 2549 f5 = path 4 accumulator, fake-code128 no-stop: X's fix holds with flag off, so with the flag on the
+  new N vote (from failed-checksum reads) or the anchor-agreement filter most likely lets it through again. FLAG NOT SAFE: keep default 0. Fix
+  before any flip: require stop-anchor geometry (>= 2 lines) also for the checksum-failed-read N vote.
