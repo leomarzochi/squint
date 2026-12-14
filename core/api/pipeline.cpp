@@ -191,10 +191,14 @@ DecodeResult runC128(Ctx& x, const ImageView& img, const Candidate& c, int level
   return r;
 }
 
-DecodeResult runQr(Ctx& x, const ImageView& img, const Candidate& c, int effort, const uint8_t* mask, bool autoGlare,
-                   QrSoftCodewords* soft) {
+// The warp mesh (~8 ms per fit) runs at most once per item per frame, and not on a frame with saturated
+// pixels (glare is photometric, the mesh cannot help: glare-small p95, status/Y.md).
+DecodeResult runQr(Ctx& x, Item& it, const ImageView& img, const Candidate& c, int effort, const uint8_t* mask,
+                   bool autoGlare, QrSoftCodewords* soft) {
   QrOptions o;
   o.effort = effort;
+  o.allowMesh = !it.qrMeshTried && x.st.saturatedRatio < 0.0005f;
+  o.meshRan = &it.qrMeshTried;
   o.autoGlare = autoGlare;
   // still images: erasure retries may use one more parity symbol (2e + E <= ec - 2). glare-large /
   // qr_bench glare-on-data +3/60, 0 false on 2000 qr_bench negatives (status/N.md). Live keeps 3.
@@ -605,7 +609,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
     case kQMlQuad: {
       const int effort = step == kQ0Raw ? 0 : (step == kQ1Effort1 ? 1 : 2);
       x.soft->version = 0;
-      *r = runQr(x, x.frame, it.c, effort, glareFor(x), true, x.soft);
+      *r = runQr(x, it, x.frame, it.c, effort, glareFor(x), true, x.soft);
       if (r->status == Status::Ok) return true;
       if (r->status == Status::OutOfBudget) return false;
       DecodeResult fr;
@@ -641,7 +645,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       }
       *source = step == kQ7Temporal ? kSrcTemporal : kSrcCrop;
       const int effort = (step == kQ5Upsample || step == kQ6Deblur || it.fromMl) ? (it.fromMl ? 2 : 1) : 0;
-      *r = runQr(x, img, candInCrop(it.c, b, s), effort, nullptr, false, nullptr);
+      *r = runQr(x, it, img, candInCrop(it.c, b, s), effort, nullptr, false, nullptr);
       if (r->status != Status::Ok && step == kQ6Deblur) {
         // The blurred-frame candidate is often off: re-find the finders on the deblurred crop. Best candidate
         // only: quick suite, 36/36 re-find reads came from it; the others cost half the re-find time
@@ -650,7 +654,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
         uint8_t* scr = static_cast<uint8_t*>(e->arena.alloc(bytes));
         Candidate tmp[1];
         const int n = scr ? localizeQR(img, 1.f, tmp, 1, scr, bytes) : 0;
-        if (n > 0) *r = runQr(x, img, tmp[0], 1, nullptr, false, nullptr);
+        if (n > 0) *r = runQr(x, it, img, tmp[0], 1, nullptr, false, nullptr);
       }
       if (r->status != Status::Ok) return false;
       resultFromCrop(*r, b, s);

@@ -46,3 +46,8 @@ segments for the arm label, oracle mesh fit, overlays).
   effort 1 when only 2 finders found, or run the effort-2 decode once per track on persistent QR candidates.
 - Foil: needs logo erasure + better finder detection (thin-ring Mondelez finders).
 - Speed: per-fit cost ~4*dim^2*34*5 bilinear samples; candidates: checkerboard coarse stage, fewer variants live.
+
+## Follow-up (coordinator): mesh once per item, skip under glare
+- QrOptions.allowMesh/meshRan; Item.qrMeshTried; runQr: mesh only if not yet run this item/frame and saturatedRatio < 0.0005.
+- quick A/B (ours, 3 base vs 2 new, interleaved): read 1658/1658 identical, negatives 0. p95 glare-small -19%, glare-large -20%. Flagged contrast-40 +10/+6%, angle-0 +6/+9% (~3 ms buckets, 0.2-0.4 ms; change only removes work) = noise.
+- ctest 13/13. Not run: wasm, run_real.py (live Bent).

@@ -22,6 +22,10 @@ struct QrOptions {
   // Bottom-right anchor search rings (effort >= 1, v <= 6 without an alignment pattern), 8r samplings each.
   // -1 = auto: 1 when a deadline hook (timeUp) is set (live), else 4 (still images).
   int maxAnchorRing = -1;
+  // Warp-mesh fallback (effort >= 1): allowMesh = false skips it; *meshRan is set when it ran, so the caller
+  // can run it once per item across several decodeQR calls (cost cap, status/Y.md glare-small p95).
+  bool allowMesh = true;
+  bool* meshRan = nullptr;
 };
 
 // Soft codewords of one frame (for fusion). Bits are MSB first, after unmasking, > 0 = bit 1.

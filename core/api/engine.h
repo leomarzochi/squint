@@ -64,6 +64,7 @@ struct Item {
   float c128EdgeDensity = 0;  // L0 line-0 edge density (inverted-polarity gate)
   bool decoded = false;
   bool qrSoftAdded = false;
+  bool qrMeshTried = false;  // the QR warp-mesh fallback already ran for this item this frame
 };
 
 // Live 2-frame confirmation of weak Code 128 reads (confidence < kWeakConf): the same text on the

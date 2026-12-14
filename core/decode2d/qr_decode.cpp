@@ -432,7 +432,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
       int v = versions[vi];
       if (triedV[v]) continue;
       // non-planar mesh fallback: once per (orientation, version), 3 real finders, v <= 10
-      const bool canMesh = qr::g_meshFallback && opt.effort >= 1 && found[iTL] && found[iTR] && found[iBL];
+      const bool canMesh = qr::g_meshFallback && opt.allowMesh && opt.effort >= 1 && found[iTL] && found[iTR] && found[iBL];
       int meshV = qr::g_meshOnly && canMesh && v <= 10 ? 0 : -1;  // mesh variant, -1 = homography sampling
       if (qr::g_meshOnly && meshV < 0) continue;
       bool meshGrid = true;  // homography grid has few erasures (glare is photometric: the mesh cannot help)
@@ -440,7 +440,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
       auto nextMesh = [&]() {
         if (!canMesh || !meshGrid || v > 10 || meshV + 1 >= std::min(qr::g_meshVariants, qrMeshVariants())) return false;
         if (meshV < 0 && meshHyp >= 1) return false;
-        if (meshV < 0) ++meshHyp;
+        if (meshV < 0) { ++meshHyp; if (opt.meshRan) *opt.meshRan = true; }
         ++meshV;
         return true;
       };
