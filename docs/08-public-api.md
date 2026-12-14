@@ -181,5 +181,6 @@ void       se_destroy(se_engine*);
 - **Weak Code 128 reads in live mode:** a Code 128 read with `confidence` below 0.7 needs two frames to be confirmed, so it is emitted one frame later than a strong read. Reads at 0.7 or above are emitted as soon as they decode. Still decodes are not affected.
 
 **TS additions:**
+- Worker results carry `fw` and `fh` (the display-frame size). `toScanResult` in `js/src/scanner.ts` uses them to map a landscape worker frame onto a portrait `<video>` (rotate, then scale), which fixes the iOS outline. It needs a phone check.
 - `ScanResult.inverted?`, `ScanResult.mirrored?` and `ScanResult.gs1?`: decoded from `se_result.flags` by the SE backend. They are absent for the comparator backends.
 - `SE_PIPE` gains `fallbackLoc`, `budgetCapped` and `c1Chunked`, and `decodePipelineFlags(flags)` and `decodeResultFlags(flags)` are exported from `js/src/backends/se-wasm.ts`.

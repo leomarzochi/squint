@@ -1,6 +1,7 @@
 // ours: the engine through its C ABI (core/api/api.h, docs/08). se_decode_image = still image, full cascade.
 // Compiled only when the se_api target exists (bench/cli/CMakeLists.txt).
 #include "api/api.h"
+#include "api/engine.h"
 #include "engine.h"
 
 #include <cstring>
@@ -64,6 +65,13 @@ class OursLive final : public Ours {
   }
   void decodeFrame(const uint8_t* y, int w, int h, double tsMs, double budgetMs, DecodeOutput& out) override {
     run(y, w, h, tsMs, budgetMs, out);
+  }
+  // The only wall-clock use left once the budget is huge is the blurry/failing-frame cap (BudgetPolicy).
+  void setDeterministic() override {
+    if (!e_) return;
+    se::BudgetPolicy bp = e_->sched.policy();
+    bp.capMs = 0;
+    e_->sched.setPolicy(bp);
   }
 
  private:

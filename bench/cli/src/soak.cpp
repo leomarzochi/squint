@@ -86,6 +86,7 @@ int runSoak(const EngineInfo& engine, const SoakOptions& opt) {
   auto worker = [&]() {
     auto eng = engine.make();
     if (!eng) return;
+    if (opt.deterministic) eng->setDeterministic();
     NegativeGenerator gen(opt.w, opt.h);
     gen.positiveControl = opt.positiveControl;
     std::vector<uint8_t> frame(size_t(opt.w) * opt.h);

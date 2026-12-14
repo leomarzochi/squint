@@ -192,7 +192,7 @@ static void usage() {
           "                [--per-stage] [--threads N] [--repeat N] [--limit N] [--buckets a,b,...] [--datasets DIR] [--quiet]\n"
           "       se-bench --ml-only --suite ... [--out ml.json] [--threads N] [--repeat N]   (ML localizer recall/FP/latency)\n"
           "       se-bench --soak N [--engine ours-live] [--soak-clip 30] [--soak-size 640x360] [--soak-seed S]\n"
-          "                [--soak-kinds text,texture,fabric,grid,stripes,fake-code128,fake-qr,mixed] [--budget-ms 30]\n"
+          "                [--soak-kinds text,texture,fabric,grid,stripes,fake-code128,fake-qr,mixed] [--budget-ms 30] [--soak-deterministic]\n"
           "                [--soak-dump DIR] [--threads N] [--out soak.json]          (false-read soak on negatives)\n"
           "       se-bench --soak-repro CLIP[:FRAME] [--soak-seed S] [--soak-dump DIR]\n"
           "engines:\n");
@@ -231,6 +231,7 @@ int main(int argc, char** argv) {
     else if (a == "--soak-dump") soak.dumpDir = next();
     else if (a == "--budget-ms") soak.budgetMs = atof(next().c_str());
     else if (a == "--soak-repro") repro = next();
+    else if (a == "--soak-deterministic") { soak.deterministic = true; soak.budgetMs = 1e9; }
     else if (a == "--soak-positive-control") soak.positiveControl = true;
     else if (a == "--soak-kinds") {
       std::stringstream ss(next());

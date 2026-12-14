@@ -50,6 +50,9 @@ se-bench --suite quick|full|zxing|<dir> --engine zxing-vanilla|ours [--out repor
   (7 of the 38 clean Code128 items are GS1).
 - `ours-live` drives `se_process_frame` (live path: budget, tracker, confirmation, fusion). For stills each image is an
   unrelated frame. Use it for the soak.
+- `--soak-deterministic` (with `--threads 1`) removes the deadline and the blurry-frame budget cap, the only wall-clock
+  dependences, so a soak gives the same reads on every run (checked with `--soak-positive-control`). It is not the live
+  timing path: use the default 30 ms budget for latency numbers.
 
 ## `--ml-only`: localizer recall, FP per frame and latency (core/ml)
 ```

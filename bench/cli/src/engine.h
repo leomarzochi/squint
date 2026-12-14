@@ -33,6 +33,8 @@ class Engine {
     (void)budgetMs;
     decode(y, w, h, out);
   }
+  // Soak: remove every wall-clock dependence (budget caps) so a run is reproducible. Default: nothing to do.
+  virtual void setDeterministic() {}
 };
 
 using EngineFactory = std::function<std::unique_ptr<Engine>()>;

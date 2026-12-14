@@ -17,6 +17,7 @@ struct SoakOptions {
   std::string outPath, dumpDir;
   int maxDumps = 50;
   bool quiet = false;
+  bool deterministic = false;    // --soak-deterministic: no deadline, no budget cap -> same result every run (use --threads 1)
   bool positiveControl = false;  // --soak-positive-control (fake-code128 with valid checksum)
 };
 

@@ -118,7 +118,7 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
 
 ## P6: Performance & hardening
 **Depends on:** P4, P5.
-- [ ] **P6.1 Scheduler deadlines, resumable cascade, adaptive degradation** ([06](06-performance.md#scheduler-sched)).
+- [x] **P6.1 Scheduler deadlines, resumable cascade, adaptive degradation** ([06](06-performance.md#scheduler-sched)).
 - [ ] **P6.2 `simd-mt` variant:** per-ROI pthread decode and pipelining. Verify on isolated pages.
   - *Partly done (A):* the `simd-mt` variant builds and passes the smoke test under node and headless Chrome. Per-ROI pthreads are not done. **Owner-only:** a check in a COOP/COEP page on a phone.
 - [ ] **P6.3 Size diet:** strip the unused zxing parts, per-module `-Os`, CI budget enforcement.
@@ -131,7 +131,7 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
 *Phase gate:* all the [07](07-benchmark-and-qa.md#acceptance-gates) P6 gates are met on all reference devices. **Owner-only:** devices.
 
 ## P7: Packaging & docs
-- [ ] **P7.1 npm package** (ESM, types, the WASM files and worker as assets, `wasmBaseUrl` docs).
+- [x] **P7.1 npm package** (ESM, types, the WASM files and worker as assets, `wasmBaseUrl` docs).
 - [ ] **P7.2 Integration guide** (Vite/Webpack/Next.js asset copying, COOP/COEP for `simd-mt`, CSP notes).
 - [ ] **P7.3 Versioned artifacts:** engine version + model version in `ready`, and a changelog.
 - [ ] **P7.4 Demo hosted over HTTPS** for field testing.
