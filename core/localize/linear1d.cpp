@@ -26,6 +26,7 @@ namespace {
 
 constexpr int kMaxComps = 128;
 constexpr int kMaxRefine = 12;
+constexpr int kMaxRefineLarge = 16;
 constexpr float kPi = 3.14159265358979f;
 
 struct Comp {
@@ -368,15 +369,15 @@ __attribute__((noinline)) void refineComp(const ImageView& img, float noiseSigma
 // segments along the scan direction, fits a line through them and, when the code axis is tilted
 // against the scan direction by > ~3 deg, turns the scan direction onto the axis (bars stay crossed:
 // the decoder only needs to stay inside them). The rect is re-expressed around the same centre.
-__attribute__((noinline)) void refineAxis(const ImageView& img, Comp& c, float* prof, int profCap) {
+__attribute__((noinline)) bool refineAxis(const ImageView& img, Comp& c, float* prof, int profCap) {
   const float len = c.uhi - c.ulo, hgt = c.vhi - c.vlo;
-  if (len < 4 * hgt || len < 48 || hgt < 4) return;  // only long, short-barred codes drift off
+  if (len < 4 * hgt || len < 48 || hgt < 4) return false;  // only long, short-barred codes drift off
   const float dx = std::cos(c.theta), dy = std::sin(c.theta);
   const float bx = -dy, by = dx;
   const float vext = std::fmax(8.f, 0.3f * hgt);
   const int v0 = int(std::floor(c.vlo - vext)), v1 = int(std::ceil(c.vhi + vext));
   const int n = v1 - v0 + 1;
-  if (n > profCap || n < 8) return;
+  if (n > profCap || n < 8) return false;
   constexpr int kSeg = 4, ns = 8;
   float uc[kSeg], vc[kSeg], hh[kSeg];
   int nOk = 0;
@@ -424,16 +425,16 @@ __attribute__((noinline)) void refineAxis(const ImageView& img, Comp& c, float* 
     hh[nOk] = 0.5f * float(hi - lo + 1);
     ++nOk;
   }
-  if (nOk < 4) return;  // all segments: a glare stripe / occlusion in one segment fakes a tilt
+  if (nOk < 4) return false;  // all segments: a glare stripe / occlusion in one segment fakes a tilt
   float hmin = hh[0], hmax = hh[0];
   for (int i = 1; i < nOk; ++i) hmin = std::fmin(hmin, hh[i]), hmax = std::fmax(hmax, hh[i]);
-  if (hmax > 2.5f * hmin) return;  // bar extents must roughly agree (perspective changes them ~2x at most)
+  if (hmax > 2.5f * hmin) return false;  // bar extents must roughly agree (perspective changes them ~2x at most)
   float mu = 0, mv = 0;
   for (int i = 0; i < nOk; ++i) mu += uc[i], mv += vc[i];
   mu /= nOk, mv /= nOk;
   float suu = 0, suv = 0;
   for (int i = 0; i < nOk; ++i) suu += (uc[i] - mu) * (uc[i] - mu), suv += (uc[i] - mu) * (vc[i] - mv);
-  if (suu <= 0) return;
+  if (suu <= 0) return false;
   const float b = suv / suu;
   float res = 0, hm = 0;
   for (int i = 0; i < nOk; ++i) {
@@ -445,7 +446,7 @@ __attribute__((noinline)) void refineAxis(const ImageView& img, Comp& c, float* 
   if (detail::g_linearDebug)
     std::printf("lin axis nOk %d b %.3f res %.2f hm %.2f th %.1f\n", nOk, b, res, hm, c.theta * 57.3f);
   // straight axis (centres on a line within 0.4 bar half-heights), tilt 3..25 deg
-  if (res > 0.4f * hm + 1.f || std::fabs(b) < 0.05f || std::fabs(b) > 0.47f) return;
+  if (res > 0.4f * hm + 1.f || std::fabs(b) < 0.05f || std::fabs(b) > 0.47f) return false;
   // new frame (comp origin cx, cy = 0): same centre, on the fitted axis
   const float umid = 0.5f * (c.ulo + c.uhi), vmidA = mv + b * (umid - mu);
   const float px = dx * umid + bx * vmidA, py = dy * umid + by * vmidA;
@@ -457,6 +458,7 @@ __attribute__((noinline)) void refineAxis(const ImageView& img, Comp& c, float* 
   // half height across the new axis: the bar half-extent (measured along the old bar normal)
   const float hv = hm / sq + 1.f;
   c.ulo = nu - hu, c.uhi = nu + hu, c.vlo = nv - hv, c.vhi = nv + hv;
+  return true;
 }
 
 inline float angleDiff(float a, float b) {  // orientation difference modulo pi, in [0, pi/2]
@@ -673,7 +675,11 @@ static int localizeLinearImpl(const ImageView& small, float scaleToFull, float n
 
   // ---- refine (best pre-scores first), then rank by score x edge evidence and emit ----
   int refined = 0;
-  for (; refined < kMaxRefine; ++refined) {
+  // 720p+ images (pipeline full-res fallback): ~4x the blocks of the 1/2 frame, so more step-edge / text comps
+  // outrank a perspective code by coherence (Hard_angle clip: code comp 13th-15th). Not on <= 640x480 images:
+  // there the extra fakes push real codes out of the top N (quick bench)
+  const int maxRefine = small.w * small.h >= 1280 * 720 ? kMaxRefineLarge : kMaxRefine;
+  for (; refined < maxRefine; ++refined) {
     int best = -1;
     for (int i = 0; i < nComps; ++i)
       if (comps[i].alive && (best < 0 || comps[i].score > comps[best].score)) best = i;
@@ -682,7 +688,9 @@ static int localizeLinearImpl(const ImageView& small, float scaleToFull, float n
     c.alive = false;
     refineAngle(small, c, prof, profCap);
     refineComp(small, noiseSigma, P, c, prof, profCap);
-    if (c.nEdges >= P.minEdges && detail::g_linearAxis) refineAxis(small, c, prof, profCap);
+    // ends found along the old bar normal stop where the sheared code drifts off it: redo them on the axis
+    if (c.nEdges >= P.minEdges && detail::g_linearAxis && refineAxis(small, c, prof, profCap))
+      refineComp(small, noiseSigma, P, c, prof, profCap);
     // a barcode has many alternating edges along the scan direction; single step edges
     // (label borders, shelf edges) and short texture do not
     const float len = c.uhi - c.ulo, hgt = c.vhi - c.vlo;

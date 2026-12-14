@@ -13,5 +13,7 @@
   edge-count filter (≥ 8 alternating edges; this rejects label borders and other step edges). Long, short-barred
   components also get an axis fit (agent W). Under steep perspective the bars are sheared against the code axis, so a
   scan along the bar normal drifts off the bars. The fit measures the bar-extent centre in 4 segments, fits a line
-  through them, and turns the scan direction onto the code axis when it is straight and tilted 3–25°.
+  through them, and turns the scan direction onto the code axis when it is straight and tilted 3–25°. The ends and bar extent are then measured again along
+  the new axis (along the old bar normal they stopped short of the narrow-module end). Images of 1280x720 and
+  larger (the pipeline's full-res fallback) refine the best 16 components instead of 12.
 - **Cost (native Mac, i7):** about 0.3 ms at 320x180 and 0.6–0.9 ms at 640x360. For tier-low phones, assume 4–6x.

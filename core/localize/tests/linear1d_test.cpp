@@ -101,3 +101,27 @@ TEST_CASE("localizer fixtures (core/tests/data/localize)") {
   std::fclose(f);
   CHECK(n == 2);
 }
+
+// Hard_angle clip f003 (bench/web/clips/real), x 480..800, y 150..700: sheared Code 128, modules ~2 px (top)
+// to ~4 px (bottom), code from crop y ~82 to ~490. Full-res localizer (pipeline fallback). The ends found
+// along the bar normal stopped ~70 px short of the top end (stop pattern): only the axis-refined rect reads.
+TEST_CASE("localizer: sheared code ends re-found on the fitted axis (real frame)") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/localize/c128_sheared_ends_crop.pgm").c_str(), &fr));
+  ImageView v = fr.view();
+  std::vector<uint8_t> scr(localizeLinearScratchBytes(v.w, v.h));
+  Candidate c[8];
+  const int n = localizeLinear(v, 1.f, 0.5f * estimateNoise(v), c, 8, scr.data(), scr.size());  // as the fallback
+  int k = -1;
+  for (int i = 0; i < n && k < 0; ++i)
+    if (angDiffDeg(c[i].angleRad, 1.5f) < 8.f && std::fabs(c[i].quad.p[0].y - c[i].quad.p[1].y) > 250.f) k = i;
+  REQUIRE(k >= 0);
+  const float y0 = std::fmin(c[k].quad.p[0].y, c[k].quad.p[1].y), y1 = std::fmax(c[k].quad.p[0].y, c[k].quad.p[1].y);
+  CHECK(y0 < 92.f);   // top end (stop pattern) inside the rect
+  CHECK(y1 > 480.f);  // bottom end (start pattern)
+  Pipeline pl;
+  pl.cascadeMax = 0;
+  std::string got;
+  CHECK(pl.runCandidate(v, c[k], nullptr, &got));
+  CHECK(got == "LVQG42389");
+}
