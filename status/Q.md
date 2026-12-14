@@ -55,3 +55,8 @@ Builds: build/Q-native, build/Q-base (pre-change binaries, A/B), build/Q-var (2F
 - R3: qr-sauvola20/34/50 run back to back on blurred QR frames (3 crops x 3-4 ms, 0 hits on the clips): one
   sauvola per frame, rotate the window across frames.
 - Foil: still needs logo erasure + thin-ring finder detection (Y). Bent live read is 1 frame (f2): fragile.
+
+## 2F boost re-sweep (coordinator, with R2 live)
+- kTwoFinderScore 0.3 / 0.5 / 0.8, clips: first-read frame identical (Bent 2, blur-settle 2, sweep 2), 0 wrong. Hard_angle 1/1/5 (lower is better, one run).
+- quick stills (2 runs each vs 0.8): 0.3 loses 2 reads (glare-large, small-1.5), glare-large p95 +28 %; 0.5 reads equal, blur-motion-8px -0.5 % (no gain). 0.8 kept.
+- blur-motion-8px +8 % stays accepted (one synthetic image, qr_0014; per-symbology p95 unchanged).
