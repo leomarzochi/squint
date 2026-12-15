@@ -30,6 +30,7 @@ int g_meshFallback = SE_QR_MESH_FALLBACK;  // non-planar mesh fallback (effort >
 int g_meshVariants = 2;   // cap on mesh fits per (orientation, version) (A/B hook); qrMeshVariants() is the max
 int g_meshOnly = 0;  // debug: only the mesh attempts (dev tools)
 int g_noTimingMaxVersion = 20;  // estimated version from which a candidate needs a timing pattern
+int g_logoErasure = 1;  // centre-logo erasure retry (A/B and test hook)
 DecodeStats g_stats;
 namespace {
 // SE_QR_STATS=1: print the decodeQR counters at exit (native profiling).
@@ -292,6 +293,39 @@ Status decodeCodewords(int version, int ecLevel, bool mirrored, const uint8_t* r
 
 }  // namespace qr
 
+namespace {
+constexpr int kLogoMaxVersion = 10;
+// Centre-logo erasures (S6): codes with a logo over the centre (ec level Q/H) lose ~1/3 of their codewords
+// there, above the hard RS capacity. Retry with every codeword touching a centred square of the
+// symbol erased (3 sizes, ~27-39 % of the side), the rest as usual (least confident first, minSlack kept).
+// cwMap: placement (raw codeword index per module, symbol orientation).
+bool tryLogoErasures(int version, int ecLevel, bool mirrored, const uint8_t* raw, const uint8_t* conf,
+                     const uint8_t* erased, const uint16_t* cwMap, const QrOptions& opt, DecodeResult* res) {
+  if (!qr::g_logoErasure || ecLevel < 2 || version < 2 || version > kLogoMaxVersion) return false;
+  const int total = qr::totalCodewords(version), dim = qr::dimForVersion(version);
+  uint8_t forced[qr::kMaxCodewords];
+  int lastSz = 0;
+  for (float frac : {0.27f, 0.33f, 0.39f}) {
+    const int sz = static_cast<int>(dim * frac) | 1;
+    if (sz == lastSz) continue;
+    lastSz = sz;
+    std::memcpy(forced, erased, total);
+    const int c0 = dim / 2 - sz / 2;
+    for (int r = c0; r < c0 + sz; ++r)
+      for (int c = c0; c < c0 + sz; ++c) {
+        const uint16_t k = cwMap[r * dim + c];
+        if (k != qr::kNoCodeword) forced[k] = 1;
+      }
+    int used = 0;
+    if (qr::decodeCodewords(version, ecLevel, mirrored, raw, conf, forced, opt, res, &used) == Status::Ok) {
+      if (qr::g_debug) std::printf("  logo erasure %d hit\n", sz);
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
 size_t decodeQRScratchBytes(int maxVersion) {
   maxVersion = std::clamp(maxVersion, 1, qr::kMaxVersion);
   const size_t n = static_cast<size_t>(qr::dimForVersion(maxVersion)) * qr::dimForVersion(maxVersion);
@@ -518,6 +552,10 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         }
         res.status = st;
         if (qr::g_debug) std::printf("  decodeCodewords status=%d\n", static_cast<int>(st));
+        if (opt.effort >= 1 && tryLogoErasures(v, fr.ec, mir, S.raw, S.conf, S.erased, S.cw, opt, &res)) {
+          quadFromGrid(grid, mir, &res.quad);
+          return res;
+        }
         if (opt.effort >= 1 && meshV < 0) {
           // re-sample variants: sharper footprint (small modules), module-grid deblur (defocus)
           static constexpr float kVar[3][2] = {{0.3f, 0.0f}, {0.4f, 0.8f}, {0.35f, 1.6f}};
@@ -631,7 +669,15 @@ DecodeResult QrFusionAccumulator::tryDecode(const QrOptions& opt) const {
     er[k] = cnt_[k] == 0;
   }
   int used = 0;
-  const Status st = qr::decodeCodewords(version_, ecLevel_, mirrored_, raw, conf, er, opt, &res, &used);
+  Status st = qr::decodeCodewords(version_, ecLevel_, mirrored_, raw, conf, er, opt, &res, &used);
+  if (st != Status::Ok && version_ <= kLogoMaxVersion) {
+    constexpr int kD = 17 + 4 * kLogoMaxVersion;
+    uint8_t func[kD * kD], bit[kD * kD];
+    uint16_t cw[kD * kD];
+    qr::buildFunctionMap(version_, func);
+    qr::buildPlacement(version_, func, cw, bit);
+    if (tryLogoErasures(version_, ecLevel_, mirrored_, raw, conf, er, cw, opt, &res)) st = Status::Ok;
+  }
   if (st == Status::Ok) res.quad = quad_;
   else res.status = st;
   return res;

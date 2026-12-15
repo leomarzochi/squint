@@ -24,3 +24,10 @@ Wave 3 (agent K): `localizeQR` skips the half-res level when level 0 already has
 triple (all finders < 4.5 px modules); ~-20% localizeQR time on the 300-scene set. `decodeQR`: re-sample
 variants before the bottom-right anchor search; `QrOptions::maxAnchorRing` (auto: 1 ring live, 4 still).
 Native-only profiling counters `qr::g_stats` (`SE_QR_STATS=1` prints them at exit).
+
+S6 (logo / foil codes, status/S6.md): `decodeQR` (effort >= 1) and `QrFusionAccumulator::tryDecode` retry a failed
+ec Q/H grid (v2-10) with every codeword touching a centred square (27/33/39 % of the side) erased, the
+rest as usual with `minSlack` kept (`qr::g_logoErasure`, A/B hook; ~0.1-0.3 ms per failing grid).
+`findFinderNear` has a third, last-resort pass that accepts one open-ended outer dark ring (label cut at the
+finder, no quiet zone). `groupHits` keeps a triple whose two timing-pattern dimensions disagree when one of
+them equals the geometric dimension (glare streak over one timing row), at half the score.

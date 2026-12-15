@@ -39,6 +39,9 @@ struct Clusters {
   // ring on real labels). Not in the frame-wide scan: there it turns half-glared finders into hits
   // with biased centres (qr_bench "glare over a finder" 98 -> 90 %).
   bool offCentreRetry = false;
+  // findFinderNear last pass only: one outer dark ring may merge with a dark background (label cut at
+  // the finder, no quiet zone: Foil-missing_limit, Glare_on_parte clips). Not in the frame-wide scan.
+  bool openEnd = false;
   // fast path: does a recent cluster already cover this row hit?
   int findRecent(float cx, int y, float module) {
     for (int i = n - 1; i >= 0; --i) {
@@ -84,10 +87,24 @@ inline bool ratioOk(const int r[5], float tol, float* module) {
   return true;
 }
 
+// 1:1:3:1:1 with one outer dark run open-ended (>= ~1 module): module from the inner 5 modules.
+inline bool ratioOpen(const int r[5], float tol, float* module) {
+  const int inner = r[1] + r[2] + r[3];
+  if (inner < 7) return false;
+  const float m = inner / 5.0f;
+  const float d = m * tol;
+  if (std::fabs(r[1] - m) > d || std::fabs(r[3] - m) > d || std::fabs(r[2] - 3 * m) > 3 * d) return false;
+  if (r[0] < m - d || r[4] < m - d) return false;
+  if (std::fabs(r[0] - m) > d && std::fabs(r[4] - m) > d) return false;  // only one side open
+  *module = m;
+  return true;
+}
+
 // Walk from (x,y) along (dx,dy) collecting [centre-dark, light, dark] run lengths. Returns false
-// if a run exceeds maxRun or the image border is hit before the outer dark run ends.
+// if a run exceeds maxRun or the image border is hit before the outer dark run ends (open: the outer
+// dark run may run on, it is clipped at maxRun).
 template <class Dark>
-bool walk(const Dark& dark, int w, int h, int x, int y, int dx, int dy, int maxRun, int runs[3]) {
+bool walk(const Dark& dark, int w, int h, int x, int y, int dx, int dy, int maxRun, int runs[3], bool open = false) {
   runs[0] = runs[1] = runs[2] = 0;
   int state = 0;
   while (true) {
@@ -100,7 +117,7 @@ bool walk(const Dark& dark, int w, int h, int x, int y, int dx, int dy, int maxR
     } else if (!d) {
       return true;
     }
-    if (++runs[state] > maxRun) return false;
+    if (++runs[state] > maxRun) return open && state == 2;
     x += dx;
     y += dy;
   }
@@ -109,16 +126,17 @@ bool walk(const Dark& dark, int w, int h, int x, int y, int dx, int dy, int maxR
 // Cross-check along direction (dx,dy) through (x,y). Returns centre offset (in steps) and total.
 template <class Dark>
 bool crossCheck(const Dark& dark, int w, int h, int x, int y, int dx, int dy, float expTotal, float tol,
-                float* centreOff, float* total) {
+                float* centreOff, float* total, bool open = false) {
   const int maxRun = static_cast<int>(expTotal) + 4;
   int a[3], b[3];
   if (!dark(x, y)) return false;
-  if (!walk(dark, w, h, x, y, -dx, -dy, maxRun, a)) return false;
-  if (!walk(dark, w, h, x, y, dx, dy, maxRun, b)) return false;
+  if (!walk(dark, w, h, x, y, -dx, -dy, maxRun, a, open)) return false;
+  if (!walk(dark, w, h, x, y, dx, dy, maxRun, b, open)) return false;
   const int r[5] = {a[2], a[1], a[0] + b[0] - 1, b[1], b[2]};
   float m;
-  if (!ratioOk(r, tol, &m)) return false;
-  const float t = static_cast<float>(r[0] + r[1] + r[2] + r[3] + r[4]);
+  const bool closed = ratioOk(r, tol, &m);
+  if (!closed && !(open && ratioOpen(r, tol, &m))) return false;
+  const float t = closed ? static_cast<float>(r[0] + r[1] + r[2] + r[3] + r[4]) : 7 * m;
   if (t < 0.5f * expTotal || t > 2.0f * expTotal) return false;
   // centre of the centre run relative to (x,y): run spans [-(a0-1), b0-1]
   *centreOff = (static_cast<float>(b[0] - 1) - static_cast<float>(a[0] - 1)) * 0.5f;
@@ -136,7 +154,7 @@ struct BinDark {
 // last 5 runs (dark first) match 1:1:3:1:1, cross-check and add to the clusters.
 template <class Dark>
 inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int runs[5], float m, Clusters& cl) {
-  const float total = static_cast<float>(runs[0] + runs[1] + runs[2] + runs[3] + runs[4]);
+  const float total = 7 * m;  // == run sum (ratioOk); open-ended pattern (ratioOpen): 7 inner modules
   const int c2start = x - runs[4] - runs[3] - runs[2];
   float cx = c2start + runs[2] * 0.5f;
   const int recent = cl.findRecent(cx, y, m);
@@ -148,13 +166,13 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   }
   float off, vt;
   int ix = static_cast<int>(cx);
-  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt)) {
+  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd)) {
     if (!cl.offCentreRetry) return;
     // same for the vertical check: columns 0.6 / 1.1 module off the run centre
     bool ok = false;
     for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
       const int xx = ix + static_cast<int>(std::lround(total * (f / 7.0f)));
-      if (xx != ix && xx >= 0 && xx < w && crossCheck(dark, w, h, xx, y, 0, 1, total, kTolCross, &off, &vt)) {
+      if (xx != ix && xx >= 0 && xx < w && crossCheck(dark, w, h, xx, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd)) {
         ok = true;
         break;
       }
@@ -164,7 +182,7 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   const float cy = y + 0.5f + off;
   float offh, ht;
   int iy = static_cast<int>(cy);
-  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht)) {
+  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd)) {
     if (!cl.offCentreRetry) return;
     // a scratch / fold / glare speck can cut the ring right on the centre row (real labels): retry the
     // horizontal check 0.6 / 1.1 module off centre (still inside the 3x3 centre); the vertical and
@@ -172,7 +190,7 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
     bool ok = false;
     for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
       const int yy = iy + static_cast<int>(std::lround(total * (f / 7.0f)));
-      if (yy != iy && yy >= 0 && yy < h && crossCheck(dark, w, h, ix, yy, 1, 0, total, kTolCross, &offh, &ht)) {
+      if (yy != iy && yy >= 0 && yy < h && crossCheck(dark, w, h, ix, yy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd)) {
         ok = true;
         break;
       }
@@ -184,11 +202,11 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   float cy2 = cy;
   {
     float o2, t2;
-    if (crossCheck(dark, w, h, static_cast<int>(cx), iy, 0, 1, vt, kTolCross, &o2, &t2)) {
+    if (crossCheck(dark, w, h, static_cast<int>(cx), iy, 0, 1, vt, kTolCross, &o2, &t2, cl.openEnd)) {
       cy2 = iy + 0.5f + o2;
       vt = t2;
       float o3, t3;
-      if (crossCheck(dark, w, h, static_cast<int>(cx), static_cast<int>(cy2), 1, 0, ht, kTolCross, &o3, &t3)) {
+      if (crossCheck(dark, w, h, static_cast<int>(cx), static_cast<int>(cy2), 1, 0, ht, kTolCross, &o3, &t3, cl.openEnd)) {
         cx = static_cast<int>(cx) + 0.5f + o3;
         ht = t3;
       }
@@ -198,8 +216,8 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   float offd, dt;
   // diagonal check (loose): the pattern must be present along at least one diagonal
   const bool diag = ht < 17.5f || vt < 17.5f ||  // < 2.5 px modules: too coarse for diagonals
-                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, 1, vt * 0.7071f, 0.75f, &offd, &dt) ||
-                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, -1, vt * 0.7071f, 0.75f, &offd, &dt);
+                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, 1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd) ||
+                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, -1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd);
   if (diag) cl.add(cx, cyFinal, (ht + vt) / 14.0f, y);
 }
 
@@ -219,7 +237,8 @@ void scanRegion(const Dark& dark, int w, int h, int x0, int y0, int x1, int y1, 
       else runs[nruns++] = curLen;
       // a pattern ends with a dark run, starts with a dark run
       float m;
-      if (cur && nruns == 5 && ratioOk(runs, kTol, &m)) onPatternEnd(dark, w, h, x, y, runs, m, cl);
+      if (cur && nruns == 5 && (ratioOk(runs, kTol, &m) || (cl.openEnd && ratioOpen(runs, kTol, &m))))
+        onPatternEnd(dark, w, h, x, y, runs, m, cl);
       cur = d;
       curLen = 1;
     }
@@ -908,9 +927,10 @@ bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, f
   const float maxD = std::max(radiusMod * moduleEst, 2.0f);
   // pass 0: centre-line cross-checks only; pass 1 (nothing found): off-centre retries, stricter
   // acceptance (rotated data texture also passes off-centre checks: qr_18 golden)
-  for (int pass = 0; pass < 2; ++pass) {
+  for (int pass = 0; pass < 3; ++pass) {
     Clusters cl;
-    cl.offCentreRetry = pass == 1;
+    cl.offCentreRetry = pass >= 1;
+    cl.openEnd = pass == 2;
     scanRegion(dark, img.w, img.h, x0, y0, x1, y1, 1, cl);
     mergeClusters(cl);
     int best = -1;
@@ -918,7 +938,7 @@ bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, f
     for (int i = 0; i < cl.n; ++i) {
       const Cluster& k = cl.c[i];
       if (pass == 0 && (k.module < 0.5f * moduleEst || k.module > 2.0f * moduleEst)) continue;
-      if (pass == 1 && (k.module < 0.8f * moduleEst || k.module > 1.25f * moduleEst || k.count < 4)) continue;
+      if (pass >= 1 && (k.module < 0.8f * moduleEst || k.module > 1.25f * moduleEst || k.count < 4)) continue;
       const float d = std::hypot(k.x - px, k.y - py);
       if (d > maxD) continue;
       const float s = k.count / (1.0f + d / moduleEst);
@@ -1186,8 +1206,15 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
         if (qr::g_debug && i < 4 && j < 4 && k < 4)
           std::printf("  tri %d%d%d TL=%d dim=%.1f altA=%.2f altB=%.2f dA=%d dB=%d m=%.2f %.2f %.2f\n", i, j, k, idx[tl], dim, altA, altB, dA, dB, T.module, TRh.module, BLh.module);
         if (altA + altB < 1.5f || std::min(altA, altB) < 0.6f) continue;
-        if (std::abs(dA - dB) > 2 + static_cast<int>(dim) / 20) continue;  // both timing patterns agree
-        const float geo = (1 - std::fabs(cosA)) * (std::min(a, b) / std::max(a, b)) * (mmin / mmax) * alt;
+        // both timing patterns agree; or (S6, glare streak / logo across one timing row: Foil clips) one
+        // of them matches the geometric dimension, at half the score
+        float agree = 1.0f;
+        if (std::abs(dA - dB) > 2 + static_cast<int>(dim) / 20) {
+          const int dimV = 17 + 4 * static_cast<int>(std::lround((dim - 17) / 4));
+          if (std::min(std::abs(dA - dimV), std::abs(dB - dimV)) > 0 || std::min(altA, altB) < 0.75f) continue;
+          agree = 0.5f;
+        }
+        const float geo = (1 - std::fabs(cosA)) * (std::min(a, b) / std::max(a, b)) * (mmin / mmax) * alt * agree;
         const float support = static_cast<float>(std::min({hits[i].count, hits[j].count, hits[k].count}));
         if (nt < 64) tris[nt++] = {idx[tl], tr, bl, geo * std::min(1.0f, 0.3f + support / 8.0f), dim, m};
       }

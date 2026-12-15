@@ -10,6 +10,7 @@
 #include "doctest.h"
 #include "decode2d/qr_decode.h"
 #include "decode2d/qr_finder.h"
+#include "decode2d/qr_tables.h"
 #include "frame/frame_ops.h"
 #include "decode2d/tests/qr_scene.h"
 #include "decode2d/tests/qr_synth.h"
@@ -17,7 +18,7 @@
 
 using namespace se;
 using namespace se::qrtest;
-namespace se::qr { extern int g_meshFallback; extern int g_debug; extern int g_rowMode; extern int g_fill2; extern int g_noTimingMaxVersion; }
+namespace se::qr { extern int g_meshFallback; extern int g_debug; extern int g_rowMode; extern int g_fill2; extern int g_noTimingMaxVersion; extern int g_logoErasure; }
 int dbgOn() { return std::getenv("QRDBG") != nullptr; }
 
 namespace {
@@ -340,6 +341,69 @@ TEST_CASE("findFinderNear: ring cut on the centre lines (real frame)") {
   CHECK(std::fabs(hit.y - 80.f) < 3.f);
   CHECK(hit.module > 7.f);
   CHECK(hit.module < 10.f);
+}
+
+// Real foil label (clip Foil-wrinkle-qr-02-15, frame 32, 300x300 crop, v4-H mask 3): a centre logo plus a
+// wrinkle leave 9-10 wrong codewords per block (16 EC). Only the centre-logo erasure retry reads it (S6).
+TEST_CASE("qr logo erasure: foil label with a centre logo reads only with the logo erasures") {
+  std::vector<uint8_t> y8;
+  int w = 0, h = 0;
+  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_foil_logo_crop.pgm", y8, &w, &h));
+  ImageView v{y8.data(), w, h, w};
+  auto run = [&](int logo) {
+    se::qr::g_logoErasure = logo;
+    Candidate c[8];
+    const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size(), 0);
+    QrOptions opt;
+    opt.effort = 2;
+    std::string text;
+    for (int i = 0; i < n && text.empty(); ++i) {
+      DecodeResult r = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size());
+      if (r.status == Status::Ok) text.assign(r.text, r.textLen);
+    }
+    se::qr::g_logoErasure = 1;
+    return text;
+  };
+  CHECK(run(0).empty());
+  CHECK(run(1) == "https://wa.me/550000000000");
+}
+
+// Logo erasures keep minSlack: random soft codewords (v2-v6, ec Q/H, every mask) never decode.
+TEST_CASE("qr logo erasure: no decode from random codewords") {
+  std::mt19937 rng(11);
+  static QrSoftCodewords f;
+  QrFusionAccumulator acc;
+  int ok = 0;
+  for (int it = 0; it < 3000; ++it) {
+    f.version = 2 + it % 5;
+    f.ecLevel = 2 + (it / 5) % 2;
+    f.mask = (it / 10) % 8;
+    f.numCodewords = qr::totalCodewords(f.version);
+    for (int k = 0; k < f.numCodewords; ++k) {
+      f.erased[k] = 0;
+      for (int b = 0; b < 8; ++b) f.bits[k * 8 + b] = static_cast<int8_t>(static_cast<int>(rng() % 255) - 127);
+    }
+    acc.reset();
+    acc.add(f);
+    QrOptions o;
+    ok += acc.tryDecode(o).status == Status::Ok;
+  }
+  CHECK(ok == 0);
+}
+
+// Label cut right at a finder (clip Glare_on_parte_of_the_qr, frame 30, 140x140 crop): the outer dark
+// ring merges with the dark background, no quiet zone. findFinderNear's open-ended pass finds it (S6).
+TEST_CASE("findFinderNear: finder without quiet zone on one side (real frame)") {
+  std::vector<uint8_t> y8;
+  int w = 0, h = 0;
+  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_open_finder_crop.pgm", y8, &w, &h));
+  const se::ImageView v{y8.data(), w, h, w};
+  se::qr::FinderHit hit;
+  REQUIRE(se::qr::findFinderNear(v, 66.f, 66.f, 10.f, 3.f, &hit));
+  CHECK(std::fabs(hit.x - 62.5f) < 3.f);
+  CHECK(std::fabs(hit.y - 65.5f) < 3.f);
+  CHECK(hit.module > 8.f);
+  CHECK(hit.module < 12.f);
 }
 
 // Real bent label (iPhone clip Bent-01-05-53, frame 10, 300x250 crop, v2-L): the cylinder bend puts
