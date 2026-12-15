@@ -39,6 +39,7 @@ LocalizerParams defaultLocalizerParams() {
 #if !defined(__EMSCRIPTEN__)  // native tuning / A-B only
   if (const char* v = std::getenv("SE_ML_CALIB")) p.minCalibrated = static_cast<float>(std::atof(v));
   if (const char* v = std::getenv("SE_ML_CALIB_CELLS")) p.calibMinCells = std::atoi(v);
+  if (const char* v = std::getenv("SE_ML_MIN_SCORE")) p.minScore = static_cast<float>(std::atof(v));
 #endif
   return p;
 }

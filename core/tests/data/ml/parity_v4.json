@@ -1,0 +1,11 @@
+{
+ "count": 24,
+ "in_h": 120,
+ "in_w": 160,
+ "out_h": 15,
+ "out_w": 20,
+ "out_c": 8,
+ "inputs": "parity_inputs_v4.u8",
+ "expected": "parity_expected_v4.i32",
+ "generator": "ml/localizer/reference_infer.py"
+}
