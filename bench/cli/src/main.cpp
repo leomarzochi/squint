@@ -2,6 +2,8 @@
 //
 //   se-bench --suite quick|full|zxing|<dir> --engine zxing-vanilla|ours [--out report.json]
 //            [--per-stage] [--threads N] [--repeat N] [--limit N] [--buckets a,b] [--datasets DIR] [--quiet]
+//            [--live-twice]   ours-live only: each still fed twice in a row (2-frame confirmation measured),
+//                             deterministic (no budget cap)
 //   se-bench --ml-only --suite ... [--out ml.json]   localizer recall / FP per frame / latency (core/ml), see ml_only.cpp
 //   se-bench --soak N --engine ours-live [--soak-clip 30] [--soak-size 640x360] [--soak-seed S] [--soak-kinds a,b]
 //            [--budget-ms 30] [--soak-dump DIR] [--threads N] [--out soak.json]   false-read soak (soak.cpp)
@@ -190,6 +192,7 @@ static void usage() {
   fprintf(stderr,
           "usage: se-bench --suite quick|full|zxing|<dir> [--engine NAME] [--out report.json]\n"
           "                [--per-stage] [--threads N] [--repeat N] [--limit N] [--buckets a,b,...] [--datasets DIR] [--quiet]\n"
+          "                [--live-twice]   (ours-live: each still fed twice as consecutive frames of one track, no budget cap)\n"
           "       se-bench --ml-only --suite ... [--out ml.json] [--threads N] [--repeat N]   (ML localizer recall/FP/latency)\n"
           "       se-bench --soak N [--engine ours-live] [--soak-clip 30] [--soak-size 640x360] [--soak-seed S]\n"
           "                [--soak-kinds text,texture,fabric,grid,stripes,fake-code128,fake-qr,mixed] [--budget-ms 30] [--soak-deterministic]\n"
@@ -202,7 +205,7 @@ static void usage() {
 int main(int argc, char** argv) {
   std::string suite = "quick", engineName = "zxing-vanilla", outPath, datasets = std::string(SE_ROOT_DIR) + "/bench/datasets";
   std::string bucketFilter;
-  bool perStage = false, quiet = false, mlOnly = false;
+  bool perStage = false, quiet = false, mlOnly = false, liveTwice = false;
   SoakOptions soak;
   soak.frames = 0;
   std::string repro;
@@ -223,6 +226,7 @@ int main(int argc, char** argv) {
     else if (a == "--buckets") bucketFilter = "," + next() + ",";
     else if (a == "--datasets") datasets = next();
     else if (a == "--quiet") quiet = true;
+    else if (a == "--live-twice") liveTwice = true;
     else if (a == "--ml-only") mlOnly = true;
     else if (a == "--soak") soak.frames = atoll(next().c_str());
     else if (a == "--soak-clip") soak.clipLen = std::max(1, atoi(next().c_str()));
@@ -254,6 +258,7 @@ int main(int argc, char** argv) {
     return soakRepro(soak, clip, frame, soak.dumpDir.empty() ? std::string("soak-repro") : soak.dumpDir);
   }
   if (!einfo && !mlOnly) { fprintf(stderr, "unknown engine '%s'\n", engineName.c_str()); usage(); return 2; }
+  if (liveTwice && engineName != "ours-live") { fprintf(stderr, "--live-twice needs --engine ours-live\n"); return 2; }
   if (soak.frames > 0) {
     soak.threads = threads;
     soak.outPath = outPath;
@@ -336,6 +341,7 @@ int main(int argc, char** argv) {
   auto worker = [&]() {
     auto eng = einfo->make();
     if (!eng) return;
+    if (liveTwice) eng->setDeterministic();  // no blurry/failing-frame 12 ms cap: read counts reproducible
     DecodeOutput out;
     while (true) {
       size_t i = nextIdx.fetch_add(1);
@@ -358,6 +364,18 @@ int main(int argc, char** argv) {
         out.stages.clear();
         auto a = std::chrono::steady_clock::now();
         eng->decode(px, w, h, out);
+        // --live-twice: the same still again as the next frame of the same track (live 2-frame confirmation);
+        // the image counts as read if either frame read it (detections of both frames, duplicates dropped; ms = both frames)
+        if (liveTwice) {
+          eng->decode(px, w, h, out);
+          std::vector<Detection> uniq;
+          for (size_t k = 0; k < out.detections.size(); ++k) {
+            bool dup = false;
+            for (auto& u : uniq) dup = dup || (u.symbology == out.detections[k].symbology && u.text == out.detections[k].text);
+            if (!dup) uniq.push_back(out.detections[k]);
+          }
+          out.detections.swap(uniq);
+        }
         auto b = std::chrono::steady_clock::now();
         best = std::min(best, std::chrono::duration<double, std::milli>(b - a).count());
       }

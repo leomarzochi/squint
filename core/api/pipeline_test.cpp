@@ -440,3 +440,23 @@ TEST_CASE("live: zxing-ROI Code 128 read needs 2-frame confirmation (soak seed 2
     se_destroy(e);
   }
 }
+
+// Hard_angle clip f000 (980x480 crop, Code 128 found only by the full-res fallback localizer): live, the
+// fallback runs once level 0 failed, before the main candidates' levels 1+ (old order: after all of them,
+// so at a 30 ms budget it rarely ran). No deadline in effect: the step count is deterministic.
+TEST_CASE("live: full-res Code 128 fallback runs after level 0, before main-candidate levels 1+ (Hard_angle)") {
+  se::testh::Frame f;
+  REQUIRE(se::testh::readPGM((std::string(SE_TEST_DATA_DIR) + "/api/c128_hard_angle_f000_crop.pgm").c_str(), &f));
+  se_engine* e = makeEngine(f.w, f.h);
+  REQUIRE(e);
+  REQUIRE(upload(e, f.px.data(), f.w, f.h));
+  REQUIRE(se_process_frame(e, f.w, f.h, 1000.0, 1e9) == 1);
+  int n = 0;
+  const se_result* r = se_results(e, &n);
+  CHECK(std::string(r[0].text, r[0].text_len) == "LVQG42389");
+  CHECK(r[0].level == 0);
+  const struct se_telemetry* T = se_telemetry(e);
+  CHECK((T->pipeline_flags & SE_PIPE_FALLBACK_LOC) != 0);
+  CHECK(T->cascade_steps <= 8);  // old order: every main-candidate step first (> 15)
+  se_destroy(e);
+}

@@ -563,7 +563,11 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       // live + tracked: chunked; a deadline cut keeps the progress for the next frame (same track)
       C1Resume* slot = c1Slot(x, it);
       Code128Info info;
-      *r = runC128(x, x.frame, it.c, 1, glareFor(x), true, &info, &gs1, false, slot ? &slot->rs : nullptr);
+      // still, full-res fallback candidate: decoder level 2 (2-scale edge lines + the model-based stage).
+      // Small sheared blurred codes found only at full res read there (Hard_angle f49, status/S2.md);
+      // fallback items exist only on frames > 960 px wide, so the quick suite (640x480) never pays for it
+      const int lv = x.still && it.fromFallback ? 2 : 1;
+      *r = runC128(x, x.frame, it.c, lv, glareFor(x), true, &info, &gs1, false, slot ? &slot->rs : nullptr);
       if (slot) slot->seq = x.seq;
       if (info.suspended || info.resumedFrom > 0) x.flags |= SE_PIPE_C1_CHUNKED;
       if (g_prof.verbose)
@@ -875,6 +879,9 @@ void runQueue(Ctx& x, int levelLimit = 99) {
     if (applied) {
       const float ms = static_cast<float>(schedNowMs() - t0);
       if (g_prof.on) g_prof.ms[step] += ms, ++g_prof.calls[step], g_prof.hits[step] += ok;
+      if (g_prof.verbose)
+        std::fprintf(stderr, "seq %u step %s item %d cls %d score %.2f ms %.2f ok %d t %.1f\n", x.seq, kStepName[step], w.item,
+                     it.cls, it.c.score, ms, ok, schedNowMs() - e->sched.startMs());
       float& c = e->stepCost[step];
       // a cut-off call is not the step's cost (chunked level 1 ends at the deadline)
       if (r->status != Status::OutOfBudget || step != kC1Blur)
@@ -958,14 +965,14 @@ bool c128RectContains(const Candidate& k, PointF p) {
 //  - Code 128 at full resolution when the frame was localized on the 1/2 downsample (small modules
 //    vanish there); candidates that coincide with an earlier one are dropped.
 //  - QR finder on 2x bicubic upsampled ML 2D ROIs (small modules < ~2 px).
-int localizeFallback(Ctx& x, CandSet* out) {
+int localizeFallback(Ctx& x, CandSet* out, bool do1d, bool doQr) {
   se_engine* e = x.e;
   Arena& A = e->arena;
   Scheduler& S = e->sched;
   const bool dl = S.hasDeadline();
   const int before = out->n;
   Candidate tmp[8];
-  if ((x.symMask & SE_SYM_CODE128) && x.locScale > 1) {
+  if (do1d && (x.symMask & SE_SYM_CODE128) && x.locScale > 1) {
     const double kpx = x.frame.w * static_cast<double>(x.frame.h) / 1000.0;
     if (!dl || S.canAfford(e->cost.estimate(Stage::LocLinear, kpx))) {
       ArenaScope sc(A);
@@ -978,7 +985,9 @@ int localizeFallback(Ctx& x, CandSet* out) {
         // energy gate dropped real short-bar codes (agent W, Hard_angle clip)
         const int n = localizeLinear(x.frame, 1.f, 0.5f * x.noiseFull, tmp, 8, scr, bytes);
         e->cost.update(Stage::LocLinear, schedNowMs() - t0, kpx);
-        if (g_prof.verbose) std::fprintf(stderr, "seq %u fallback loc noise %.2f n %d\n", x.seq, x.noiseFull, n);
+        if (g_prof.verbose)
+          std::fprintf(stderr, "seq %u fallback loc noise %.2f n %d ms %.2f t %.1f\n", x.seq, x.noiseFull, n, schedNowMs() - t0,
+                       schedNowMs() - S.startMs());
         for (int i = 0; i < n; ++i) {
           const PointF c = quadCenter(tmp[i].quad);
           bool dup = false;
@@ -997,7 +1006,7 @@ int localizeFallback(Ctx& x, CandSet* out) {
       }
     }
   }
-  if (x.symMask & SE_SYM_QR) {
+  if (doQr && (x.symMask & SE_SYM_QR)) {
     for (int r = 0; r < x.nMl2d; ++r) {
       float x0, y0, x1, y1;
       quadBounds(x.ml2d[r].quad, &x0, &y0, &x1, &y1);
@@ -1025,9 +1034,9 @@ int localizeFallback(Ctx& x, CandSet* out) {
 
 // phase 0 = live (everything), 1 = still pass A (classic localizers on the whole frame),
 // 2 = still pass B (ML + full-res QR finder on the ML ROIs, merged into the pass-A set),
-// 3 = fallback localizers (localizeFallback).
+// 3 = fallback localizers (localizeFallback), 4 = only its full-res Code 128 part, 5 = only its QR part.
 int localize(Ctx& x, CandSet* out, int phase) {
-  if (phase == 3) return localizeFallback(x, out);
+  if (phase >= 3) return localizeFallback(x, out, phase != 5, phase != 4);
   se_engine* e = x.e;
   Arena& A = e->arena;
   Scheduler& S = e->sched;
@@ -1391,6 +1400,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       it.c = sorted.c[i];
       it.c.score = clampf(rank[i] / 1.5f, 0.f, 1.f);
       it.fromMl = sorted.ml[i];
+      it.fromFallback = phase >= 3;
       it.track = ti;
       it.cls = 1;
       if (ti >= 0 && it.c.moduleEstimatePx <= 0) it.c.moduleEstimatePx = e->tracker.at(ti).moduleEstimatePx;
@@ -1446,13 +1456,30 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
   T.stage_ms[SE_STAGE_LOCALIZE] = static_cast<float>(t3 - t2);
 
   // [D/E] cascade
-  runQueue(x);
-  // fallback localizers (full-res Code 128, 2x QR ROIs) when nothing was read and time is left
-  if (!x.stop && (x.locScale > 1 || x.nMl2d > 0) && (!S.hasDeadline() || !S.expired())) {
+  // fallback localizers (full-res Code 128, 2x QR ROIs) when nothing was read and time is left.
+  // Live: the full-res Code 128 pass runs once level 0 failed, so its candidates compete with the main ones
+  // from level 1 on instead of getting only the leftovers of a 30 ms budget (Hard_angle: the code is found
+  // only at full res; main-candidate levels 1+ used the whole budget, status/S4.md).
+  auto fallback = [&](int phase) {
+    if (x.stop || (S.hasDeadline() && S.expired())) return;
     x.nCand = std::max(x.nCand, taken + 2);
     const int before = cs.n;
-    localizeAndRank(3);
+    localizeAndRank(phase);
     if (cs.n > before) x.flags |= SE_PIPE_FALLBACK_LOC;
+  };
+  // Not with a finder-backed QR candidate in the frame: its level 1+ steps keep the budget (Bent clip at
+  // 60 ms: f2fr 3 -> never with the early pass). Not with a decoded track (fast-path item): the code is
+  // already localized (Good_code_128 after its read: +6 ms on frames the fast path misses)
+  bool early1d = !still && x.locScale > 1;
+  for (int i = 0; i < e->nItems && early1d; ++i)
+    early1d = e->items[i].cls == 1 && !(e->items[i].c.kind != CandidateKind::Linear1D && !e->items[i].fromMl);
+  if (early1d) {
+    runQueue(x, 0);
+    fallback(4);
+  }
+  runQueue(x);
+  if (x.locScale > 1 || x.nMl2d > 0) {
+    fallback(early1d ? 5 : 3);
     runQueue(x);
   }
 

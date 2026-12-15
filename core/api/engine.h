@@ -56,6 +56,7 @@ struct Item {
   int track = -1;
   int cls = 1;          // 0 = tracker fast path, 1 = candidates
   bool fromMl = false;  // ML-only evidence
+  bool fromFallback = false;  // full-res fallback localizer candidate (phase 3/4)
   int8_t steps[kMaxSteps];
   int nSteps = 0;
   int c128LinesTried = -1;  // from the L0 attempt this frame (skip rule for L1)
