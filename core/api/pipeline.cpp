@@ -407,11 +407,14 @@ bool c128DeblurRotated(Ctx& x, const Item& it, DecodeResult* r, bool* gs1, bool 
     if (sp98 - sp2 >= 90) return false;  // normal contrast: nothing to gain
     s = smoothAlongBars(crop, dst, clampi(outH / 8, 2, 5), e->arena);
   } else {
-    const MotionPsf psf = estimateMotionPsf(crop, e->arena, 0.f);  // motion along the scan hurts 1D
+    // average along the bars first: Wiener on a 1D smear is noise-limited (status/S8.md)
+    ImageView sm = e->arena.allocImage(outW, outH);
+    if (!sm.data || smoothAlongBars(crop, sm, clampi(outH / 8, 2, 5), e->arena) != Status::Ok) return false;
+    const MotionPsf psf = estimateMotionPsf(sm, e->arena, 0.f);  // motion along the scan hurts 1D
     if (psf.lengthPx >= 2.5f && psf.confidence > 0.2f)
-      s = wienerDeblur1D(crop, dst, 0.f, psf.lengthPx, snr, e->arena);
+      s = wienerDeblur1D(sm, dst, 0.f, psf.lengthPx, snr, e->arena);
     else
-      s = gaussianDeblur(crop, dst, 1.6f, snr, e->arena);
+      s = gaussianDeblur(sm, dst, 1.6f, snr, e->arena);
   }
   if (s != Status::Ok) return false;
   e->cost.update(Stage::Preprocess, (schedNowMs() - t0) / 3, kpx);
