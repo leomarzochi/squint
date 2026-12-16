@@ -2103,14 +2103,17 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
   if (!accepted) {
     int bestI = -1;
     float bestScore = 0;
+    // short codes (<= 3 data symbols) get one edit less: 2 merges on 4 symbols found a valid checksum in
+    // a bad-checksum fake (soak 720p seed 20261208 clip 341 f5)
+    auto softOk = [&](const Record& R) {
+      return R.full && !(R.est & 0x80) && R.alts + R.merges <= (R.nSym <= 4 ? kMaxSoftEdits - 1 : kMaxSoftEdits);
+    };
     for (int i = 0; i < nRec; ++i) {
-      if (!recs[i].full || (recs[i].est & 0x80) || recs[i].alts + recs[i].merges > kMaxSoftEdits) continue;
+      if (!softOk(recs[i])) continue;
       uint32_t lines = 0, linesConf = 0;
       int methods = 0;
       for (int j = 0; j < nRec; ++j) {
-        if (!recs[j].full || (recs[j].est & 0x80) || recs[j].alts + recs[j].merges > kMaxSoftEdits ||
-            !sameCodes(recs[i], recs[j]))
-          continue;
+        if (!softOk(recs[j]) || !sameCodes(recs[i], recs[j])) continue;
         lines |= 1u << recs[j].line;
         methods |= 1 << (recs[j].est & 1);
         if (recs[j].minMargin >= kSoftMargin) linesConf |= 1u << recs[j].line;

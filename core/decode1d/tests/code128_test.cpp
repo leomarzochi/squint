@@ -718,3 +718,21 @@ TEST_CASE("code128 soak repro default seed: no stitched read of a 1-data-symbol 
   INFO("path ", info.acceptPath, " nCodes ", info.nCodes);
   CHECK(r.status != Status::Ok);
 }
+
+// Soak seed 20261208 at 1280x720, clip 341 frame 5 (fake-code128 with a bad checksum, defocus2 + glare,
+// live level 0): path 1 (edge estimators agree) read "Z{u". Fixture = the frame cropped at (320, 200).
+TEST_CASE("code128 soak repro 720p seed20261208: no edge-agree read of a bad-checksum fake") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/c341_seed20261208_720p_f05_crop.pgm").c_str(), &fr));
+  Candidate c;
+  c.quad.p[0] = {72.107f, 195.207f}, c.quad.p[1] = {317.583f, 59.294f}, c.quad.p[2] = {491.961f, 374.242f}, c.quad.p[3] = {246.485f, 510.155f};
+  c.angleRad = -0.50566f;
+  c.moduleEstimatePx = 4.9371f;
+  Code128Options o;
+  o.noiseSigma = 8.495f;
+  std::vector<uint8_t> s(decodeCode128ScratchBytes(o));
+  Code128Info info;
+  const DecodeResult r = decodeCode128(fr.view(), c, o, nullptr, s.data(), s.size(), &info);
+  INFO("path ", info.acceptPath, " text ", std::string(r.text, size_t(r.textLen)));
+  CHECK(r.status != Status::Ok);
+}
