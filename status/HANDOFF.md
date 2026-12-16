@@ -3,7 +3,7 @@
 Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S9 are the newest).
 
 ## Where things stand
-- **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD d0d9bdd (pushed; CI not checked after the last 4 pushes: run `~/.local/bin/gh run list -L3`). CI has three jobs (native with clang, wasm, js).
+- **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD d0d9bdd (pushed; CI green on d0d9bdd; the doc-only commit before it failed once on native `test_api` (api_test.cpp:306, live read `first >= 0`, a wall-time flake on the CI runner), so that test is load-sensitive there too). CI has three jobs (native with clang, wasm, js).
 - **Project:** C++20 core compiled to WASM SIMD (plus a zxing-cpp fallback) that reads QR and Code 128 from camera frames, with a Web Worker JS wrapper. Pipeline: tracker, scheduler, cascade, int8 ML localizer, glare erasure, multi-frame fusion. Scope in docs/00-v1-scope.md; roadmap docs/09-roadmap-tasks.md; agent rules AGENTS.md; integration guide docs/10-integration-guide.md; CHANGELOG.md ("Unreleased", package still 0.2.0).
 - **Gates at HEAD:** native ctest 13/13 except `test_pipeline` "5 ms budget" check (`cpuMax <= 6.5`), which is flaky about 50% of runs, with and without S8 (wall-time, not a regression). WASM simd-st was 14/14 at S9 (before S8's one edit); not rerun on d0d9bdd. simd-mt and scalar WASM only unit-tested. Nothing is phone-verified. Quick suite: 1676 reads, 0 false.
 - **Soak (deterministic, 50k, 640x360):** seed 20261208 = 0 false and default seed = 0 false at d0d9bdd. **1280x720 (20k frames, seed 20261208) = 1 false** (see open item 1).
