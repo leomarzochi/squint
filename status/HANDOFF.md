@@ -6,7 +6,7 @@ Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-ag
 - **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD 5fc48da = S10 (pushed; CI green on d0d9bdd, S10 CI not checked; the doc-only commit before it failed once on native `test_api` (api_test.cpp:306, live read `first >= 0`, a wall-time flake on the CI runner), so that test is load-sensitive there too). CI has three jobs (native with clang, wasm, js).
 - **Project:** C++20 core compiled to WASM SIMD (plus a zxing-cpp fallback) that reads QR and Code 128 from camera frames, with a Web Worker JS wrapper. Pipeline: tracker, scheduler, cascade, int8 ML localizer, glare erasure, multi-frame fusion. Scope in docs/00-v1-scope.md; roadmap docs/09-roadmap-tasks.md; agent rules AGENTS.md; integration guide docs/10-integration-guide.md; CHANGELOG.md ("Unreleased", package still 0.2.0).
 - **Gates at HEAD:** native ctest 13/13 except `test_pipeline` "5 ms budget" check (`cpuMax <= 6.5`), which is flaky about 50% of runs, with and without S8 (wall-time, not a regression). WASM simd-st was 14/14 at S9 (before S8's one edit); not rerun on d0d9bdd. simd-mt and scalar WASM only unit-tested. Nothing is phone-verified. Quick suite: 1676 reads, 0 false.
-- **Soak (deterministic, 50k, 640x360):** seed 20261208 = 0 false and default seed = 0 false at d0d9bdd. 1280x720 20k frames seed 20261208 = 0 false after S10 (was 1). A 50k 1280x720 soak (seed 20261208) was started by the coordinator; result pending, record it here.
+- **Soak (deterministic, 50k, 640x360):** seed 20261208 = 0 false and default seed = 0 false at d0d9bdd. 1280x720 20k frames seed 20261208 = 0 false after S10 (was 1). **1280x720 50k frames seed 20261208 = 0 false** (1667 clips, engine median 25 ms, p95 116 ms under load ~2; 95% upper bound 6e-5 per frame).
 
 ## What the last two sessions did (all committed)
 - Deterministic soak (`--soak-deterministic`, `--soak-size WxH`, `--soak-first-clip C`), docs sync, CHANGELOG, integration guide.
@@ -21,7 +21,7 @@ Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-ag
 - JS: camera-lost, iOS focus-kick mapping, model version in `ready`, demo resume button.
 
 ## Open items (priority order)
-1. **1280x720 soak at 50k frames:** S10 fixed the known false read; 50k run pending (see Soak). If any false read appears, new owner in core/decode1d.
+1. **No open false reads.** Possible extra: 1280x720 soak with the default seed, or a larger size (1920x1080).
 2. **Owner phone tests:** outline fix, focus kick, camera unplug, QR speed, Code 128 (Hard_angle live), beep/fps/heat, 150+ clips on 3 phones, simd-mt (needs COOP/COEP), HTTPS demo host. Demo: `wasm/build.sh simd-st`, then `cd demo && npm run dev -- --host`, open `https://<mac-ip>:8890/` on the phone.
 3. **Still unread:** blur-motion-8 Code 128 0001/0006/0024 (blur about 2.8 modules, information gone) and QR 0006/0025/0030 (decode2d side); Foil live and Foil-missing_limit / Glare_on_parte (finder cut, no quiet zone); Qr_glare 52-20/55-55 Code 128 (needs an element-level polarity reader); Hard_angle f45/f50/f51.
 4. **Unverified:** real-phone fps cost of the extra ~6 ms full-res pass (S4) and of the still mesh; p95 on a quiet machine (S4, S6, S7 p95s were taken under load); Bent live read is deadline-edge flaky (4/6 vs 6/6); simd-mt/scalar WASM; acceptPath 5 on real clips; WASM simd-st rerun on d0d9bdd.
