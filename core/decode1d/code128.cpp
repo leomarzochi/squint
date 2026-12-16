@@ -2231,7 +2231,9 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
         N = int(std::lround((modules - 13.f) / 11.f)) - 1;
       }
       if (detail::g_code128Debug) std::printf(" stitch o=%d N=%d ns=%d nE=%d full=%d\n", o, N, ns, nE, nFromFull);
-      if (N < 2 || N > kC128MaxSymbols) continue;
+      // N >= 3: a 1-data-symbol checksum is trivial (start A: check == data), a repeated symbol on a
+      // texture passes it (soak default seed clip 1295 f13 read "\x10": codes 103 80 80)
+      if (N < 3 || N > kC128MaxSymbols) continue;
       std::memset(votes, 0, sizeof(float) * size_t(N + 1) * 103);
       int startVotes[3] = {0, 0, 0};
       for (int i = 0; i < nRec; ++i) {
@@ -2389,12 +2391,12 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             const float unit = 0.5f * (uS / nS + uE / nE2);
             const float modules = (wE / nE2 - wS / nS) / unit;
             const int N = int(std::lround((modules - 13.f) / 11.f)) - 1;
-            if (N >= 2 && N <= kC128AccPos && A.nHist[N] < 255) ++A.nHist[N];
+            if (N >= 3 && N <= kC128AccPos && A.nHist[N] < 255) ++A.nHist[N];  // N >= 3 as in the stitch
             if (detail::g_code128Debug) std::printf(" accN o=%d nS=%d nE=%d wS=%.1f wE=%.1f unit=%.2f N=%d\n", o, nS, nE2, wS / nS, wE / nE2, unit, N);
           } else {
             // no anchor geometry: N from complete structures whose checksum failed (most scanlines)
             int ckN = 0;
-            for (int k = 2; k <= kC128AccPos; ++k)
+            for (int k = 3; k <= kC128AccPos; ++k)
               if (__builtin_popcount(ckLines[k]) > __builtin_popcount(ckLines[ckN])) ckN = k;
             // >= 2 scanlines, like stop anchors (one line's last symbol + quiet zone read as a stop on a
             // stop-less pattern: soak seed 20261208 clip 2549)

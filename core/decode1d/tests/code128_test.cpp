@@ -700,3 +700,21 @@ TEST_CASE("code128 glare polarity flip: light bars on part of the code (rectifie
   REQUIRE(r.status == Status::Ok);
   CHECK(std::string(r.text, size_t(r.textLen)) == txt);
 }
+
+// Soak default seed clip 1295 frame 13 (mixed defocus1, live): the stitch read "\x10" (codes 103 80 80)
+// from a texture: N = 2 (one data symbol) where the checksum is trivial (start A: check == data). The vote
+// paths now need N >= 3. Fixture = the live pipeline's crop + candidate at that frame.
+TEST_CASE("code128 soak repro default seed: no stitched read of a 1-data-symbol code") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/c1295_seeddef_f13_crop.pgm").c_str(), &fr));
+  Candidate c;
+  c.quad.p[0] = {52.5f, 7.846f}, c.quad.p[1] = {227.5f, 7.846f}, c.quad.p[2] = {227.5f, 60.154f}, c.quad.p[3] = {52.5f, 60.154f};
+  c.angleRad = 0.f;
+  c.moduleEstimatePx = 2.9469f;
+  Code128Options o;
+  std::vector<uint8_t> s(decodeCode128ScratchBytes(o));
+  Code128Info info;
+  const DecodeResult r = decodeCode128(fr.view(), c, o, nullptr, s.data(), s.size(), &info);
+  INFO("path ", info.acceptPath, " nCodes ", info.nCodes);
+  CHECK(r.status != Status::Ok);
+}
