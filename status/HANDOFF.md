@@ -3,7 +3,7 @@
 Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
 
 ## Where things stand
-- **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD 5fc48da = S10 (pushed; CI green on d0d9bdd, S10 CI not checked; the doc-only commit before it failed once on native `test_api` (api_test.cpp:306, live read `first >= 0`, a wall-time flake on the CI runner), so that test is load-sensitive there too). CI has three jobs (native with clang, wasm, js).
+- **Repo:** github.com/leomarzochi/squint (private), branch main, HEAD e577eaa (S10 = 5fc48da; CI native RED on 5fc48da and the next handoff commit, both only `test_pipeline` pipeline_test.cpp:200 `cpuMax <= 6.5`, the known flaky 5 ms budget check, now failing on CI twice in a row; wasm and js green; the doc-only commit before it failed once on native `test_api` (api_test.cpp:306, live read `first >= 0`, a wall-time flake on the CI runner), so that test is load-sensitive there too). CI has three jobs (native with clang, wasm, js).
 - **Project:** C++20 core compiled to WASM SIMD (plus a zxing-cpp fallback) that reads QR and Code 128 from camera frames, with a Web Worker JS wrapper. Pipeline: tracker, scheduler, cascade, int8 ML localizer, glare erasure, multi-frame fusion. Scope in docs/00-v1-scope.md; roadmap docs/09-roadmap-tasks.md; agent rules AGENTS.md; integration guide docs/10-integration-guide.md; CHANGELOG.md ("Unreleased", package still 0.2.0).
 - **Gates at HEAD:** native ctest 13/13 except `test_pipeline` "5 ms budget" check (`cpuMax <= 6.5`), which is flaky about 50% of runs, with and without S8 (wall-time, not a regression). WASM simd-st was 14/14 at S9 (before S8's one edit); not rerun on d0d9bdd. simd-mt and scalar WASM only unit-tested. Nothing is phone-verified. Quick suite: 1676 reads, 0 false.
 - **Soak (deterministic, 50k, 640x360):** seed 20261208 = 0 false and default seed = 0 false at d0d9bdd. 1280x720 20k frames seed 20261208 = 0 false after S10 (was 1). **1280x720 50k frames seed 20261208 = 0 false** (1667 clips, engine median 25 ms, p95 116 ms under load ~2; 95% upper bound 6e-5 per frame).
@@ -26,7 +26,8 @@ Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-ag
 3. **Still unread:** blur-motion-8 Code 128 0001/0006/0024 (blur about 2.8 modules, information gone) and QR 0006/0025/0030 (decode2d side); Foil live and Foil-missing_limit / Glare_on_parte (finder cut, no quiet zone); Qr_glare 52-20/55-55 Code 128 (needs an element-level polarity reader); Hard_angle f45/f50/f51.
 4. **Unverified:** real-phone fps cost of the extra ~6 ms full-res pass (S4) and of the still mesh; p95 on a quiet machine (S4, S6, S7 p95s were taken under load); Bent live read is deadline-edge flaky (4/6 vs 6/6); simd-mt/scalar WASM; acceptPath 5 on real clips; WASM simd-st rerun on d0d9bdd.
 5. Release: bump package version, move CHANGELOG "Unreleased"; docs/03 lacks camera-lost.
-6. Untracked `soak-repro/` is kept on purpose.
+6. **CI red from the flaky `cpuMax <= 6.5` check** (pipeline_test.cpp:200). Fix the test (relax or retry/median; coordinator decision) so CI is trustworthy.
+7. Untracked `soak-repro/` is kept on purpose.
 
 ## How to work here
 - **Environment:** run this before cmake or emcc:
