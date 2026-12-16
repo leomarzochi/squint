@@ -5,7 +5,7 @@
 //            [--live-twice]   ours-live only: each still fed twice in a row (2-frame confirmation measured),
 //                             deterministic (no budget cap)
 //   se-bench --ml-only --suite ... [--out ml.json]   localizer recall / FP per frame / latency (core/ml), see ml_only.cpp
-//   se-bench --soak N --engine ours-live [--soak-clip 30] [--soak-size 640x360] [--soak-seed S] [--soak-kinds a,b]
+//   se-bench --soak N --engine ours-live [--soak-clip 30] [--soak-size 640x360] [--soak-first-clip C] [--soak-seed S] [--soak-kinds a,b]
 //            [--budget-ms 30] [--soak-dump DIR] [--threads N] [--out soak.json]   false-read soak (soak.cpp)
 //   se-bench --soak-repro CLIP[:FRAME] [--soak-seed S] [--soak-dump DIR]          regenerate a soak clip as PGM
 //
@@ -231,6 +231,7 @@ int main(int argc, char** argv) {
     else if (a == "--soak") soak.frames = atoll(next().c_str());
     else if (a == "--soak-clip") soak.clipLen = std::max(1, atoi(next().c_str()));
     else if (a == "--soak-size") { std::string v = next(); if (sscanf(v.c_str(), "%dx%d", &soak.w, &soak.h) != 2) { usage(); return 2; } }
+    else if (a == "--soak-first-clip") soak.firstClip = atoll(next().c_str());
     else if (a == "--soak-seed") soak.seed = strtoull(next().c_str(), nullptr, 10);
     else if (a == "--soak-dump") soak.dumpDir = next();
     else if (a == "--budget-ms") soak.budgetMs = atof(next().c_str());

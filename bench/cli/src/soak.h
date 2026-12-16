@@ -10,6 +10,7 @@ namespace bench {
 
 struct SoakOptions {
   long long frames = 200000;
+  long long firstClip = 0;  // --soak-first-clip: start at this clip (same per-clip seeds), for repros
   int clipLen = 30, w = 640, h = 360, threads = 1;
   unsigned long long seed = 20261127;
   double budgetMs = 30;

@@ -69,10 +69,10 @@ int runSoak(const EngineInfo& engine, const SoakOptions& opt) {
   std::vector<int> kinds = opt.kinds;
   if (kinds.empty())
     for (int k = 0; k < NegativeGenerator::kNumKinds; ++k) kinds.push_back(k);
-  const long long nClips = (opt.frames + opt.clipLen - 1) / opt.clipLen;
+  const long long nClips = opt.firstClip + (opt.frames + opt.clipLen - 1) / opt.clipLen;
   if (!opt.dumpDir.empty()) fs::create_directories(opt.dumpDir);
 
-  std::atomic<long long> nextClip{0}, framesDone{0};
+  std::atomic<long long> nextClip{opt.firstClip}, framesDone{0};
   std::mutex mu;
   std::map<int, KindStats> stats;
   std::vector<FalseRead> falses;
@@ -104,7 +104,7 @@ int runSoak(const EngineInfo& engine, const SoakOptions& opt) {
       KindStats& ks = my[kind];
       ks.clips++;
       bool clipFalse = false;
-      int len = int(std::min<long long>(opt.clipLen, opt.frames - c * opt.clipLen));
+      int len = int(std::min<long long>(opt.clipLen, opt.frames - (c - opt.firstClip) * opt.clipLen));
       ts += 1000;  // scene cut: 1 s gap between clips
       for (int t = 0; t < len; ++t) {
         auto a = std::chrono::steady_clock::now();

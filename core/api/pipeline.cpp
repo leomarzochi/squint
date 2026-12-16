@@ -192,12 +192,15 @@ DecodeResult runC128(Ctx& x, const ImageView& img, const Candidate& c, int level
 }
 
 // The warp mesh (~8 ms per fit) runs at most once per item per frame, and not on a frame with saturated
-// pixels (glare is photometric, the mesh cannot help: glare-small p95, status/Y.md).
+// pixels in live (glare-small p95, status/Y.md). Stills of camera-sized frames (> 960 px) keep it under
+// glare: glare plus a wrinkled label needs it (Glare_plus_wrinkle 0 -> 33/61). Small glare stills skip it
+// (quick glare-large p95 +7..12 %, flat synthetic glare gains nothing; status/S9.md).
 DecodeResult runQr(Ctx& x, Item& it, const ImageView& img, const Candidate& c, int effort, const uint8_t* mask,
                    bool autoGlare, QrSoftCodewords* soft) {
   QrOptions o;
   o.effort = effort;
-  o.allowMesh = !it.qrMeshTried && x.st.saturatedRatio < 0.0005f;
+  const bool meshUnderGlare = x.still && std::max(x.frame.w, x.frame.h) > 960;
+  o.allowMesh = !it.qrMeshTried && (meshUnderGlare || x.st.saturatedRatio < 0.0005f);
   o.meshRan = &it.qrMeshTried;
   o.autoGlare = autoGlare;
   // still images: erasure retries may use one more parity symbol (2e + E <= ec - 2). glare-large /
