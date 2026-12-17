@@ -21,7 +21,7 @@ Last updated: 2026-12-16. Coordinator notes for resuming the Squint work. Per-ag
 - JS: camera-lost, iOS focus-kick mapping, model version in `ready`, demo resume button.
 
 ## Open items (priority order)
-1. **No open false reads.** 1280x720 20k soak at the default seed on HEAD ead5a3e: 0 false (wall 861 s, engine median 26.8 ms, p95 115.9 ms). Possible extra: 1920x1080.
+1. **No open false reads.** 1280x720 20k soak at the default seed on HEAD ead5a3e: 0 false (wall 861 s, engine median 26.8 ms, p95 115.9 ms). 1920x1080 10k soak, default seed: 0 false (wall 605 s, engine median 34.6 ms, p95 166 ms, 95% bound 0.0003). Soak coverage is complete for 640x360, 1280x720, 1920x1080.
 2. **Owner phone tests:** outline fix, focus kick, camera unplug, QR speed, Code 128 (Hard_angle live), beep/fps/heat, 150+ clips on 3 phones, simd-mt (needs COOP/COEP), HTTPS demo host. Demo: `wasm/build.sh simd-st`, then `cd demo && npm run dev -- --host`, open `https://<mac-ip>:8890/` on the phone.
 3. **Still unread:** blur-motion-8 Code 128 0001/0006/0024 (blur about 2.8 modules, information gone) and QR 0006/0025/0030 (decode2d side); Foil live and Foil-missing_limit / Glare_on_parte (finder cut, no quiet zone); Qr_glare 52-20/55-55 Code 128 (needs an element-level polarity reader); Hard_angle f45/f50/f51.
 4. **Unverified:** real-phone fps cost of the extra ~6 ms full-res pass (S4) and of the still mesh; p95 on a quiet machine (S4, S6, S7 p95s were taken under load); Bent live read is deadline-edge flaky (4/6 vs 6/6); simd-mt/scalar WASM; acceptPath 5 on real clips; WASM simd-st rerun on d0d9bdd (done on ead5a3e: 14/14, 0 warnings).
