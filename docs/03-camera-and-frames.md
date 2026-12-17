@@ -80,6 +80,9 @@ How the cap reaches each path: after each frame the worker answers with `holdMs`
 
 The scanner emits a `power` event (`{ state: 'running' | 'paused' | 'suspended', reason }`). Telemetry carries `duty`, `rateFps` (the target), `fps` (measured), `throttledFrames` and `paused`.
 
+### Camera lost
+The camera controller watches the video track. `ended` (camera unplugged) and a permission change to `denied` are fatal: the camera is stopped, the scanner emits a recoverable `error` (`camera-lost` or `camera-denied`) and suspends with `power.reason = 'camera-lost'`. `resume()` reopens the camera. A `mute` longer than 3 s emits a non-fatal `camera-lost` error and is cancelled by `unmute`. See `docs/08-public-api.md` for the error codes.
+
 ## Frame pool and backpressure
 - At most **1 frame in flight**. Drop the rest, and count the drops in telemetry.
 - Pacing: the newest frame that arrived while the worker was busy is sent as soon as the worker answers, with no timer in between. On the MSTP paths it is held as a single pending frame (older ones are closed at once). On the rVFC paths the video's current frame is acquired again when a callback was skipped.

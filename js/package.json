@@ -1,6 +1,6 @@
 {
   "name": "web-scan-engine",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "WebAssembly QR + Code 128 scanning engine for hard frames on low-end phones (TS wrapper).",
   "license": "Apache-2.0",
   "keywords": [

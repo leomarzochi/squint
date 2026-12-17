@@ -1,8 +1,12 @@
 # Changelog
 
-All notable user-visible changes to `web-scan-engine` are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The package version in `js/package.json` is 0.2.0 and has not been bumped since the initial import, so everything after the import is listed under Unreleased.
+All notable user-visible changes to `web-scan-engine` are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 
 
 ## [Unreleased]
+
+Nothing yet.
+
+## [0.3.0] - 2026-12-17
 
 ### Added
 - `beep` and `vibrate` options on `createScanner` and `setConfig`. A short Web Audio beep (about 80 ms) and `navigator.vibrate(50)` (not on iOS) on each emitted result. Both default to off. On iOS call `attach()` or `setConfig({ beep: true })` from a user gesture.
@@ -10,7 +14,10 @@ All notable user-visible changes to `web-scan-engine` are listed here. The forma
 - QR mesh fallback for bent (curved) codes: reads bent crops in still images. It runs at most once per item per frame and is skipped on frames with saturated pixels.
 - Code 128 cross-frame accumulator and a one-erasure checksum solve (`acceptPath` 4 and 5), and axis refinement for sheared codes. A previously unreadable Hard_angle iPhone clip now reads.
 - Worker results carry `fw` and `fh` (display frame size) so the overlay can map a landscape worker frame onto a portrait video on iOS. Not yet checked on a phone.
-- Deterministic soak mode in the bench (`--soak-deterministic`).
+- Deterministic soak mode in the bench (`--soak-deterministic`, `--soak-size`, `--soak-first-clip`) and `--live-twice`.
+- Camera loss handling: an unplugged camera or a revoked permission emits a recoverable `camera-lost` (or `camera-denied`) error and suspends the scanner; `resume()` reopens it. The ready message carries the ML model version.
+- Code 128: a full-resolution fallback right after the first decode level on frames over 960 px (Hard_angle first read on frame 1), a sheared-end localizer (Hard_angle stills 43 to 55 of 58), and motion deblur that smooths along the bars before estimating the blur (quick suite 1660 to 1676 reads, defocus-2 54 to 62).
+- QR: logo erasure retry, a finder triple kept when one timing dimension matches, an open-ring finder pass (Foil-wrinkle stills 0 to 5 of 58), and the mesh fallback allowed under glare in stills over 960 px (Glare_plus_wrinkle 0 to 33 of 61).
 
 ### Changed
 - Tier choice: the "4 cores or fewer means low tier" rule now applies only when the tier benchmark takes 20 ms or more, because WebKit reports 4 cores on every device with fewer than 8. The tier cache key is now `wse.tier.v3`, so cached tiers are recomputed once.
@@ -22,9 +29,10 @@ All notable user-visible changes to `web-scan-engine` are listed here. The forma
 - Code 128: a lone stop anchor no longer produces a read (false reads from the stitch branch and the accumulator).
 - iOS: the result outline was misplaced because worker frames are landscape while the video is portrait. Fixed by the `fw` and `fh` mapping above (needs a phone check).
 - Wrong reads on the real iPhone clip set: 0.
+- Code 128 false reads found by the soak: the stitch vote and accumulator now need at least 3 symbols, and the edge-agree path allows one soft edit instead of two on codes of 4 symbols or fewer. Deterministic soaks of 50k frames at 640x360 (two seeds) and 1280x720 give 0 false reads. A real code with 3 data symbols or fewer that needs two edits on that path no longer reads there.
+- Live zxing Code 128 reads need confirmation on a second frame.
 
 ### Known issues
-- Code 128 live reads through the zxing ROI path can still misread at about 1 per 100,000 fake-Code-128 frames.
 - Foil QR codes, strong glare QR codes and some bent QR clips are still not read.
 - The `simd-mt` and `scalar-st` WASM variants are built but not covered by the WASM test run.
 
