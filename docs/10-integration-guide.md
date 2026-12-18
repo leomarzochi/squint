@@ -1,6 +1,6 @@
 # Integration guide
 
-This guide shows how to use the `squint` npm package in Vite, Webpack 5 and Next.js (App Router). The API itself is in [08-public-api.md](08-public-api.md) and the package README is [js/README.md](../js/README.md).
+This guide shows how to use the `@leomarzochi/squint` npm package in Vite, Webpack 5 and Next.js (App Router). The API itself is in [08-public-api.md](08-public-api.md) and the package README is [js/README.md](../js/README.md).
 
 ## How the package loads its files
 
@@ -11,7 +11,7 @@ This guide shows how to use the `squint` npm package in Vite, Webpack 5 and Next
 - Inside the worker, `engine-<variant>.js` is loaded with a dynamic `import()` from that base URL, and Emscripten fetches `engine-<variant>.wasm` from the same directory.
 - The worker and its chunks import each other by relative path, so the whole `dist/` layout must stay together.
 
-The simplest setup that works in every bundler is to copy `node_modules/squint/dist` to a public folder and point the scanner at it:
+The simplest setup that works in every bundler is to copy `node_modules/@leomarzochi/squint/dist` to a public folder and point the scanner at it:
 
 ```ts
 const scanner = await createScanner({
@@ -30,11 +30,11 @@ The demo in `demo/` is a Vite app and passes `wasmBaseUrl: new URL("engine/", do
 For your own app, put the files in `public/`:
 
 ```sh
-cp -R node_modules/squint/dist public/scan
+cp -R node_modules/@leomarzochi/squint/dist public/scan
 ```
 
 ```ts
-import { createScanner } from 'squint';
+import { createScanner } from '@leomarzochi/squint';
 const scanner = await createScanner({
   symbologies: ['qr', 'code128'],
   wasmBaseUrl: '/scan/',
@@ -58,7 +58,7 @@ const CopyPlugin = require('copy-webpack-plugin');
 module.exports = {
   plugins: [
     new CopyPlugin({
-      patterns: [{ from: 'node_modules/squint/dist', to: 'scan' }],
+      patterns: [{ from: 'node_modules/@leomarzochi/squint/dist', to: 'scan' }],
     }),
   ],
 };
@@ -73,7 +73,7 @@ The scanner needs `window`, `navigator`, a camera and a Worker, so it must run o
 1. Copy the files into `public/`, for example in a `postinstall` script:
 
    ```json
-   { "scripts": { "postinstall": "mkdir -p public && cp -R node_modules/squint/dist public/scan" } }
+   { "scripts": { "postinstall": "mkdir -p public && cp -R node_modules/@leomarzochi/squint/dist public/scan" } }
    ```
 
 2. Create a client component:
@@ -86,10 +86,10 @@ The scanner needs `window`, `navigator`, a camera and a Worker, so it must run o
    export default function Scanner({ onRead }: { onRead: (text: string) => void }) {
      const ref = useRef<HTMLDivElement>(null);
      useEffect(() => {
-       let scanner: import('squint').Scanner | undefined;
+       let scanner: import('@leomarzochi/squint').Scanner | undefined;
        let cancelled = false;
        (async () => {
-         const { createScanner } = await import('squint');
+         const { createScanner } = await import('@leomarzochi/squint');
          const s = await createScanner({
            symbologies: ['qr', 'code128'],
            wasmBaseUrl: '/scan/',

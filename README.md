@@ -50,7 +50,7 @@ On-device gates (≥ 15 fps on Cortex-A53-class phones) are still being verified
 ## Quick start
 
 ```ts
-import { createScanner } from 'squint';
+import { createScanner } from '@leomarzochi/squint';
 
 const scanner = await createScanner({
   symbologies: ['qr', 'code128'],
@@ -64,7 +64,7 @@ await scanner.attach(document.querySelector('#camera')!);
 
 The package README is [js/README.md](js/README.md). It covers serving the files, headers and CSP. The full API is in [docs/08-public-api.md](docs/08-public-api.md). Framework setup (Vite, Webpack 5, Next.js) is in the [integration guide](docs/10-integration-guide.md), and release notes are in [CHANGELOG.md](CHANGELOG.md).
 
-> The npm package is still named `squint` and has not been published yet.
+> The npm package `@leomarzochi/squint` has not been published yet.
 
 ## Building from source
 

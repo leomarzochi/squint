@@ -97,8 +97,8 @@ export function enginePlugin(): Plugin {
   };
 }
 
-/** `squint` and `squint/<sub>` → js/src (no install/link step needed). */
+/** `@leomarzochi/squint` and `@leomarzochi/squint/<sub>` → js/src (no install/link step needed). */
 export const jsAliases: Alias[] = [
-  { find: /^squint$/, replacement: join(JS_SRC, "index.ts") },
-  { find: /^squint\/(.*)$/, replacement: join(JS_SRC, "$1.ts") },
+  { find: /^@leomarzochi\/squint$/, replacement: join(JS_SRC, "index.ts") },
+  { find: /^@leomarzochi\/squint\/(.*)$/, replacement: join(JS_SRC, "$1.ts") },
 ];
