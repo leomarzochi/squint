@@ -18,7 +18,7 @@ export interface WorkerScope {
   close?(): void;
 }
 
-export const WORKER_VERSION = '0.1.0';
+export const WORKER_VERSION = '0.3.0';
 /** Frames up to this size are copied at full resolution (the SE engine's buffers hold 1920x1920). */
 const MAX_COPY_DIM = 1920;
 

@@ -238,9 +238,9 @@ int se_sizeof_config(void) { return static_cast<int>(sizeof(se_config)); }
 int se_sizeof_result(void) { return static_cast<int>(sizeof(se_result)); }
 int se_sizeof_telemetry(void) { return static_cast<int>(sizeof(struct se_telemetry)); }
 const char* se_version(void) {
-  // "0.2.0+<variant>+ml<model version>": the ready message shows which localizer weights are active
+  // "0.3.0+<variant>+ml<model version>": the ready message shows which localizer weights are active
   static char buf[48];
-  if (!buf[0]) std::snprintf(buf, sizeof buf, "0.2.0+%s+ml%d", SE_VARIANT_NAME, se::ml::modelVersion());
+  if (!buf[0]) std::snprintf(buf, sizeof buf, "0.3.0+%s+ml%d", SE_VARIANT_NAME, se::ml::modelVersion());
   return buf;
 }
 
