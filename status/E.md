@@ -156,7 +156,7 @@ cross-checks ~45%, triple timing checks ~10%. No SIMD kernels yet (scalar, autov
 ## zxing patches (third_party/PATCHES.md, row E-1)
 - `QRDecoder.h/.cpp`: `QRCode::DecodeBitStreamModel2(dataBytes, version, ecLevel, mirrored)` (public wrapper of
   the file-static `DecodeBitStream`) and `QRCode::DecodeWithErasures(BitMatrix, erasureFlags, n, &ecUsed)`.
-  Guarded by `#ifndef ZXING_SE_NO_PATCHES` + `[web-scan-engine patch E-1]` markers, ~85 added lines.
+  Guarded by `#ifndef ZXING_SE_NO_PATCHES` + `[squint patch E-1]` markers, ~85 added lines.
 - **RS with known erasures needed no patch**: v3.2.0's librscpp `decode()` already does the erasure locator +
   Forney (2e + E ≤ n−k). Verified at the capacity boundary in `tests/test_rs.cpp` (8 block shapes up to 153/123,
   E from 0 to n−k−2 with the maximal number of errors, 40 random trials each: all exact) and through the

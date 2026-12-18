@@ -1,6 +1,6 @@
 // P1.6 demo: live scanning with backend switch, overlay, telemetry, torch and record mode.
-import { createScanner, detectCapabilities, drawQuads, type BackendKind, type FramePath, type Scanner, type ScanResult, type Telemetry } from "web-scan-engine";
-import { ClipWriter } from "web-scan-engine/clip";
+import { createScanner, detectCapabilities, drawQuads, type BackendKind, type FramePath, type Scanner, type ScanResult, type Telemetry } from "squint";
+import { ClipWriter } from "squint/clip";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const video = $<HTMLVideoElement>("video");

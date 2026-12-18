@@ -1,8 +1,8 @@
 // P2.4 replay page: clip → fake camera → createScanner (real worker + backend) → JSON metrics.
 // Automation: replay.html?clip=/clips/<name>&backend=zxing|se|native&speed=1&auto=1
 //   window.__replayDone === true when finished; window.__replayResult holds the JSON.
-import { createScanner, type Variant, type BackendKind, type FramePath, type Scanner, type ScanResult, type StageName, type Telemetry } from "web-scan-engine";
-import { decodeClip, type ClipData } from "web-scan-engine/clip";
+import { createScanner, type Variant, type BackendKind, type FramePath, type Scanner, type ScanResult, type StageName, type Telemetry } from "squint";
+import { decodeClip, type ClipData } from "squint/clip";
 import { createClipCamera, type FakeCamera } from "./fake-camera";
 
 export interface ReplayResult {

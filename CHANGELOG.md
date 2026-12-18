@@ -1,6 +1,6 @@
 # Changelog
 
-All notable user-visible changes to `web-scan-engine` are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 
+All notable user-visible changes to `squint` are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 
 
 ## [Unreleased]
 
@@ -38,7 +38,7 @@ Nothing yet.
 
 ## [0.2.0]
 
-Initial import of the engine. Package `web-scan-engine@0.2.0`.
+Initial import of the engine. Package `squint@0.2.0`.
 
 - QR Code and Code 128 reading, single code, in a Web Worker. Apache-2.0.
 - C++20 core compiled to WebAssembly, three builds chosen at runtime: `simd-mt`, `simd-st`, `scalar-st`.

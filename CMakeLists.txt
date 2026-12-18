@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(web_scan_engine LANGUAGES C CXX)
+project(squint LANGUAGES C CXX)
 
 # ---- Options -------------------------------------------------------------
 # SE_VARIANT: native | simd-st | simd-mt | scalar-st  (WASM variants need the Emscripten toolchain)

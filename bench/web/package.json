@@ -1,5 +1,5 @@
 {
-  "name": "web-scan-engine-bench-web",
+  "name": "squint-bench-web",
   "private": true,
   "version": "0.0.0",
   "type": "module",

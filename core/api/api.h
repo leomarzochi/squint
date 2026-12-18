@@ -1,4 +1,4 @@
-/* web-scan-engine C ABI (docs/08-public-api.md). Exported to WASM as _se_*.
+/* squint C ABI (docs/08-public-api.md). Exported to WASM as _se_*.
  *
  * All structs are plain 4-byte-field PODs with FIXED byte layouts (asserted in api.cpp) so the
  * JS worker can read them through HEAPU8/HEAP32/HEAPF32 views without bindings.

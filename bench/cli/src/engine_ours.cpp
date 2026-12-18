@@ -78,9 +78,9 @@ class OursLive final : public Ours {
   double ts_ = 0;
 };
 
-EngineRegistrar reg("ours", "web-scan-engine via C ABI se_decode_image (core/api/api.h)",
+EngineRegistrar reg("ours", "squint via C ABI se_decode_image (core/api/api.h)",
                     [] { return std::unique_ptr<Engine>(new Ours()); });
-EngineRegistrar regLive("ours-live", "web-scan-engine via C ABI se_process_frame (live path, temporal state)",
+EngineRegistrar regLive("ours-live", "squint via C ABI se_process_frame (live path, temporal state)",
                         [] { return std::unique_ptr<Engine>(new OursLive()); });
 
 }  // namespace

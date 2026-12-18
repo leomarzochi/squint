@@ -12,8 +12,8 @@
     "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
-      "web-scan-engine": ["../js/src/index.ts"],
-      "web-scan-engine/*": ["../js/src/*"]
+      "squint": ["../js/src/index.ts"],
+      "squint/*": ["../js/src/*"]
     }
   },
   "include": ["src"]

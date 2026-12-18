@@ -2,7 +2,7 @@
  "schema": 1,
  "tool": "se-bench",
  "engine": "ours",
- "engine_description": "web-scan-engine via C ABI se_decode_image (core/api/api.h)",
+ "engine_description": "squint via C ABI se_decode_image (core/api/api.h)",
  "suite": "quick",
  "suite_dir": "./bench/datasets/synth-quick",
  "date": "2026-11-27T08:52:39",

@@ -1,11 +1,11 @@
-# web-scan-engine
+# squint
 
 A WebAssembly QR Code and Code 128 scanner for the browser, built for hard camera frames (motion blur, glare, low contrast, low light) on low-end phones. Decoding runs in a Web Worker; the main thread only handles the camera and drawing. Licensed under Apache-2.0.
 
 ## Install
 
 ```sh
-npm install web-scan-engine
+npm install squint
 ```
 
 The package ships ES modules, TypeScript types, the worker and three engine builds:
@@ -21,7 +21,7 @@ The variant is picked at runtime (`variant: 'auto'`). Each `.wasm` is about 0.4 
 ## Usage
 
 ```ts
-import { createScanner } from 'web-scan-engine';
+import { createScanner } from 'squint';
 
 const scanner = await createScanner({
   symbologies: ['qr', 'code128'],
@@ -48,7 +48,7 @@ By default the worker and the engine files are loaded from the directory of the 
 If your bundler does not copy them, copy the package's `dist/` directory yourself (the worker imports its chunks and backends by relative path, so keep the layout) and point the scanner at it:
 
 ```sh
-cp -R node_modules/web-scan-engine/dist public/scan
+cp -R node_modules/squint/dist public/scan
 ```
 
 ```ts
@@ -59,7 +59,7 @@ const scanner = await createScanner({
 });
 ```
 
-The files are also available through the package exports, for example `web-scan-engine/engine-simd-st.wasm`.
+The files are also available through the package exports, for example `squint/engine-simd-st.wasm`.
 
 ### Headers
 
@@ -73,6 +73,6 @@ The scanner runs a small control loop on the main thread (about 2 Hz). In low li
 
 ## Other entry points
 
-- `web-scan-engine/worker`, `web-scan-engine/worker-runtime`: the worker, for custom worker setups (`createWorker` option).
-- `web-scan-engine/clip`: recorded-clip reader and writer (replay and benchmarking).
-- `web-scan-engine/backends/zxing`, `web-scan-engine/backends/native`: comparison backends (zxing-wasm, `BarcodeDetector`).
+- `squint/worker`, `squint/worker-runtime`: the worker, for custom worker setups (`createWorker` option).
+- `squint/clip`: recorded-clip reader and writer (replay and benchmarking).
+- `squint/backends/zxing`, `squint/backends/native`: comparison backends (zxing-wasm, `BarcodeDetector`).

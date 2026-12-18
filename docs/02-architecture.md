@@ -51,7 +51,7 @@
 
 ## Repo layout
 ```
-web-scan-engine/
+squint/
   core/                C++ engine (see table)   core/tests/  unit tests + data
   third_party/zxing-cpp/   third_party/PATCHES.md   third_party/simde/
   wasm/                CMakePresets.json, bindings.cpp, build.sh, variant probes

@@ -97,8 +97,8 @@ export function enginePlugin(): Plugin {
   };
 }
 
-/** `web-scan-engine` and `web-scan-engine/<sub>` → js/src (no install/link step needed). */
+/** `squint` and `squint/<sub>` → js/src (no install/link step needed). */
 export const jsAliases: Alias[] = [
-  { find: /^web-scan-engine$/, replacement: join(JS_SRC, "index.ts") },
-  { find: /^web-scan-engine\/(.*)$/, replacement: join(JS_SRC, "$1.ts") },
+  { find: /^squint$/, replacement: join(JS_SRC, "index.ts") },
+  { find: /^squint\/(.*)$/, replacement: join(JS_SRC, "$1.ts") },
 ];

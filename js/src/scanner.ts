@@ -192,7 +192,7 @@ class ScannerImpl implements Scanner {
     this.dup = new DuplicateFilter(cfg.duplicateCooldownMs ?? 1500);
     this.beeper.on = cfg.beep === true;
     this.beeper.vibrate = cfg.vibrate === true;
-    this.camera = new CameraController({ log: (...a) => console.info('[web-scan-engine]', ...a) });
+    this.camera = new CameraController({ log: (...a) => console.info('[squint]', ...a) });
     this.camera.onLost = (e, fatal) => {
       this.emit('error', e);
       if (fatal) this.suspend('camera-lost'); // resume() reopens the camera
@@ -209,7 +209,7 @@ class ScannerImpl implements Scanner {
   private emit<K extends keyof ScannerEvents>(ev: K, p: ScannerEvents[K]): void {
     const set = this.listeners.get(ev);
     if (!set || set.size === 0) {
-      if (ev === 'error') console.error('[web-scan-engine]', p);
+      if (ev === 'error') console.error('[squint]', p);
       return;
     }
     for (const cb of set) {
@@ -542,7 +542,7 @@ class ScannerImpl implements Scanner {
         if (this.pausedNow) this.source?.pause();
         return;
       }
-      console.info('[web-scan-engine]', `frame path '${p}' unavailable, falling back`);
+      console.info('[squint]', `frame path '${p}' unavailable, falling back`);
     }
   }
 
@@ -588,7 +588,7 @@ class ScannerImpl implements Scanner {
       onAcquireError: (e) => {
         // VideoFrame(video) unsupported for this source: move to the next path (bitmap errors are transient).
         if (p === 'videoframe' && this.source === src && !this.switching) {
-          console.info('[web-scan-engine]', 'VideoFrame(video) failed, falling back', e);
+          console.info('[squint]', 'VideoFrame(video) failed, falling back', e);
           this.switching = true;
           src.stop();
           this.source = null;

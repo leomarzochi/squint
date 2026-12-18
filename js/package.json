@@ -1,5 +1,5 @@
 {
-  "name": "web-scan-engine",
+  "name": "squint",
   "version": "0.3.0",
   "description": "WebAssembly QR + Code 128 scanning engine for hard frames on low-end phones (TS wrapper).",
   "license": "Apache-2.0",
