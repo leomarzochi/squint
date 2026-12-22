@@ -63,6 +63,7 @@ struct Item {
   float c128L1Worth = 1.f;  // estimateLevel1Worth of the L0 attempt this frame (1 = unknown: allow)
   int c128Anchored = -1;    // L0 longest anchored partial (symbols); -1 = L0 not run
   float c128EdgeDensity = 0;  // L0 line-0 edge density (inverted-polarity gate)
+  float c128Module = 0;       // L0 line-0 measured module, full-res px (0 = not measured)
   bool decoded = false;
   bool qrSoftAdded = false;
   bool qrMeshTried = false;  // the QR warp-mesh fallback already ran for this item this frame

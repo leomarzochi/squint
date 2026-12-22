@@ -74,6 +74,12 @@ constexpr int kZxingFullEvery = 4;    // live: full-frame zxing at most every 4t
 constexpr float kRoiUpMaxSide = 160.f;  // fallback: ML 2D boxes up to this side (full-res px) get the 2x ROI finder
 constexpr float kRoiUpPad = 0.15f;
 constexpr float kInvertedMinDensity = 0.5f;  // C128 L0 found edges but no start/stop anchor: try light-on-dark
+// Small-module upsample gates (docs/04 §3). Forced upsample on every item (quick + full 40/bucket + zxing
+// samples) read only at localizer module < 2 px (C5: measured L0 module <= 2.4 px; Q5 still: finder module
+// < 1.6 px), so larger codes skip it (status/P35SmallCodes.md).
+constexpr float kC5MaxModule = 2.0f;          // localizer estimate
+constexpr float kC5MaxMeasuredModule = 3.0f;  // L0 line-0 measurement (25th pct of element widths)
+constexpr float kQ5MaxModuleStill = 2.0f;
 
 bool isQrStep(int s) { return s >= kQ0Raw && s <= kQMlQuad; }
 bool is1DStep(int s) { return s >= kC0Raw && s <= kC7Temporal; }
@@ -551,6 +557,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       it.c128L1Worth = estimateLevel1Worth(info);
       it.c128Anchored = info.bestAnchored;
       it.c128EdgeDensity = info.edgeDensity;
+      it.c128Module = info.moduleMeasuredPx;
       // light-on-dark: edges seen but no start/stop anchor -> same L0 with the profile negated
       // (one L0 failure costs ~0.5 ms; blurred normal codes have density < ~0.6, status/J.md)
       if (r->status != Status::Ok && r->status != Status::OutOfBudget && info.linesTried > 0 &&
@@ -706,9 +713,10 @@ bool enabled(const Ctx& x, const Item& it, int step) {
     case kC4Sauvola:
       return x.still || x.st.saturatedRatio > 0.001f;
     case kC5Upsample:
-      return mod > 0 ? mod < 2.0f : x.still;
+      if (it.c128Module >= kC5MaxMeasuredModule) return false;
+      return mod > 0 ? mod < kC5MaxModule : x.still;
     case kQ5Upsample:
-      return mod > 0 ? mod < (x.still ? 3.0f : 2.5f) : x.still;
+      return mod > 0 ? mod < (x.still ? kQ5MaxModuleStill : 2.5f) : x.still;
     case kC6Deblur:
     case kQ6Deblur: {
       if (x.still || x.sharp01 < 0.45f) return true;

@@ -1354,6 +1354,14 @@ int g_c128Erasure = 1;
 int g_c128Rectify = 0;
 void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&) = nullptr;
 
+float moduleFromEdges(const float* edges, int n, float* tmp) {
+  if (n < 24) return 0;  // too few elements for a stable percentile
+  for (int i = 0; i + 1 < n; ++i) tmp[i] = edges[i + 1] - edges[i];
+  const int q = (n - 1) / 4;
+  std::nth_element(tmp, tmp + q, tmp + n - 1);
+  return tmp[q];
+}
+
 int makeDogKernel(float sigma, float* k) {
   if (sigma < 0.3f) sigma = 0.3f;
   int R = int(std::ceil(3.f * sigma));
@@ -1792,13 +1800,8 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       const int ne0 = extractEdges(deriv, mask, n, thr0, EF, PF, SF, kMaxEdges);
       // a Code 128 symbol of len px has ~len / modEst / 11 * 6 element edges
       edgeDensity0 = float(ne0) / std::max(1.f, len / modEst * (6.f / 11.f));
-      if (ne0 >= 24) {
-        for (int i = 0; i + 1 < ne0; ++i) tmp[i] = EF[i + 1] - EF[i];
-        const int q = (ne0 - 1) / 4;
-        std::nth_element(tmp, tmp + q, tmp + ne0 - 1);
-        moduleMeasured = tmp[q] * step;
-        if (moduleMeasured > 0.6f && moduleMeasured < 2.f * modEst + 2.f) setupScales(std::min(moduleMeasured, modEst));
-      }
+      moduleMeasured = detail::moduleFromEdges(EF, ne0, tmp) * step;
+      if (moduleMeasured > 0.6f && moduleMeasured < 2.f * modEst + 2.f) setupScales(std::min(moduleMeasured, modEst));
     }
 
     // profile variants: 0 = as sampled, 1 = folded about the paper level (glare polarity flip, see
@@ -1921,6 +1924,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     info->checksumFailed = sawChecksumFail;
     info->glareLines = glareLinesSeen;
     info->edgeDensity = edgeDensity0;
+    info->moduleMeasuredPx = moduleMeasured;
   }
 
   auto recCodes = [&](const Record& R, uint8_t* out) {

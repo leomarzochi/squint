@@ -22,6 +22,9 @@ add_library(se_flags INTERFACE)
 target_include_directories(se_flags INTERFACE ${SE_ROOT}/core)
 target_compile_options(se_flags INTERFACE -Wall -Wextra -fno-exceptions -fno-rtti)
 if (EMSCRIPTEN)
+  # Whole-program LTO for every WASM object, zxing included: ~10 KB gz smaller; scalar-st fast-bucket p95 +2.5 to 4.4% (under the 5% gate).
+  add_compile_options(-flto)
+  add_link_options(-flto)
   if (SE_VARIANT STREQUAL "simd-st" OR SE_VARIANT STREQUAL "simd-mt")
     target_compile_options(se_flags INTERFACE -msimd128)
     target_link_options(se_flags INTERFACE -msimd128)
@@ -40,6 +43,13 @@ elseif (SE_USE_SIMDE)
 endif()
 if (SE_DEBUG_MALLOC_COUNTER)
   target_compile_definitions(se_flags INTERFACE SE_DEBUG_MALLOC_COUNTER=1)
+endif()
+# SE_OPT_SIZE: -Os for cold WASM code (setup, decoders, orchestration), where -O3 buys no measurable
+# speed (docs/06). Modules add it with target_compile_options(<t> PRIVATE ${SE_OPT_SIZE}); hot kernels
+# (frame, preprocess, localize, ml, QR finder/sampler) keep -O3. Empty for native builds.
+set(SE_OPT_SIZE "")
+if (EMSCRIPTEN AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(SE_OPT_SIZE -Os)
 endif()
 
 # ---- Third party ---------------------------------------------------------
@@ -77,6 +87,15 @@ if (EMSCRIPTEN)
   endif()
   target_compile_options(ZXing PRIVATE ${SE_ZXING_EH_FLAGS})
   target_link_options(ZXing INTERFACE ${SE_ZXING_EH_FLAGS})
+  # zxing forces PIC; the engine is one static module, so plain non-PIC code is smaller.
+  set_target_properties(ZXing PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+  # ODReader links every 1D reader, but we only ask zxing for Code 128: the others never run.
+  # -Os them, outside zxing's PCH (built at -O3).
+  set(_se_zx_cold_1d CodabarReader Code39Reader Code93Reader DataBarCommon DataBarReader DataBarExpandedReader
+                     DataBarLimitedReader DXFilmEdgeReader ITFReader TelepenReader MultiUPCEANReader UPCEANCommon)
+  list(TRANSFORM _se_zx_cold_1d REPLACE "(.+)" "third_party/zxing-cpp/core/src/oned/OD\\1.cpp")
+  set_source_files_properties(${_se_zx_cold_1d} DIRECTORY third_party/zxing-cpp/core
+    PROPERTIES COMPILE_OPTIONS "${SE_OPT_SIZE}" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 add_library(doctest INTERFACE)

@@ -53,7 +53,7 @@ post:    wasm-opt -O3 --enable-simd [--enable-threads]
 | engine-simd-mt.wasm | ≤ 470 KB |
 | JS wrapper + worker | ≤ 35 KB |
 
-Measured in CI. The build fails if a budget is exceeded by more than 5%.
+Measured in CI. The build fails if any engine wasm is over 470 KB gz or the JS wrapper is over 35 KB gz.
 
 ## Profiling
 - Native: `perf` / Instruments on the native build with the same code paths.

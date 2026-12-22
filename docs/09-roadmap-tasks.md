@@ -67,8 +67,8 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
   - *Result (D):* `localizeLinear` takes 0.67 ms at 640x360 native (0.21 ms at 320x180), with 1.49 candidates per negative frame.
 - [x] **P3.3 QR finder-pattern localizer** (§2c), including the 2-finder inference. **P3.4 DataMatrix L-finder** (§2d).
   - *Result (E):* `localizeQR` with the 2-finder inference. Recall is fine, but it takes **2.2 ms native (~4x over the phone budget)**. P3.4 is deferred (docs/00).
-- [ ] **P3.5 Rotated full-res crop, module estimate, bicubic upsample** (§3).
-  - *Partly done (A):* `cropRotated` (0.30 ms for a 256x128 output) and `upsample2xBicubic` (SIMD) are done. The module estimate is missing.
+- [x] **P3.5 Rotated full-res crop, module estimate, bicubic upsample** (§3). Result: 1D module-size estimate (`Code128Info::moduleMeasuredPx`); C5 upsample skipped when measured module ≥ 3.0 px; Q5 still-image QR upsample limit 2.0 px. Quick reads 1740/2052 = HEAD, 0 false; repeat-5 p95 no bucket over +5% vs HEAD (glare-stripe +1.8%, glare-small +0.0%, small-module-3px +0.3%). Upsample calls: c128 169 → 150, qr 415 → 257 (worker run).
+  - *Partly done (A):* `cropRotated` (0.30 ms for a 256x128 output) and `upsample2xBicubic` (SIMD) are done.
 - [x] **P3.6 Preprocess set:** percentile stretch, gamma LUT, CLAHE-lite, Sauvola/Wolf (§4).
   - *Result (A):* stretch, gamma LUT, CLAHE-lite (local contrast x2.5), and Sauvola/Wolf (> 97% pixel agreement under a 4x illumination ramp), all ≤ 0.3 ms per 256x128.
 - [x] **P3.7 Grayscale sub-pixel 1D reader** with beam search for EAN/UPC, Code128, Code39, Code93, ITF, Codabar (§6a). Uses zxing tables and checksums.
@@ -121,7 +121,7 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
 - [x] **P6.1 Scheduler deadlines, resumable cascade, adaptive degradation** ([06](06-performance.md#scheduler-sched)).
 - [ ] **P6.2 `simd-mt` variant:** per-ROI pthread decode and pipelining. Verify on isolated pages.
   - *Partly done (A):* the `simd-mt` variant builds and passes the smoke test under node and headless Chrome. Per-ROI pthreads are not done. **Owner-only:** a check in a COOP/COEP page on a phone.
-- [ ] **P6.3 Size diet:** strip the unused zxing parts, per-module `-Os`, CI budget enforcement.
+- [x] **P6.3 Size diet:** strip the unused zxing parts, per-module `-Os`, CI budget enforcement. Result: gz simd-st 432,772 → 397,969 B, scalar-st 422,525 → 383,788 B, simd-mt 438,829 → 403,917 B (all under 470 KB). Wrapper 31,218 B. ci.sh MODULES fixed (12 modules). ctest native 13/13, WASM 14/14, 0 warnings. Reads unchanged (quick 1740/2052, 0 false).
 - [ ] **P6.4 False-read soak** on ≥ 1M negative frames. Fix the sources of false reads.
   - *Partly done (I):* `se-bench --soak` negatives generator (8 kinds, incl. Code128 with a wrong checksum or no stop, and fake QRs with a valid format). 200k frames: ours-live **1 wrong (5e-6/frame)** vs zxing 25 (1.25e-4). All ours false reads are Code128 with no stop pattern at confidence 0.60 (decode1d). 1M is not reached: the second run was stopped at 1 h.
 - [ ] **P6.5 Safari/iOS validation:** the ImageBitmap path, memory limits, background/foreground camera recovery.

@@ -1,5 +1,6 @@
 add_library(se_decode1d STATIC code128.cpp)
 target_link_libraries(se_decode1d PUBLIC se_flags)
+target_compile_options(se_decode1d PRIVATE ${SE_OPT_SIZE})
 
 if (SE_BUILD_TESTS)
   # Test-only helpers: Code 128 encoder/renderer, negatives, pipeline harness, zxing baseline.

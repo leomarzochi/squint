@@ -118,6 +118,7 @@ struct Code128Info {
   bool checksumFailed = false;
   int glareLines = 0;           // scanlines touching the glare mask
   float edgeDensity = 0;        // line-0 edges / expected element edges (< ~0.6: blur merged edges)
+  float moduleMeasuredPx = 0;   // line-0 module (narrow element) estimate, full-res px; 0 = not measured
   int templateLines = 0;    // model-based scanlines run in this call (level >= 1)
   int resumedFrom = 0;      // level >= 1: 1 + 2 * model-based line + dir this call resumed at (0 = fresh)
   bool suspended = false;   // OutOfBudget with progress saved in Code128Options::resume
@@ -159,6 +160,9 @@ extern void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&);  // te
 // kernel: 2*radius+1 taps (antisymmetric), out[i] = sum_j kernel[j+radius] * in[clamp(i+j)].
 void dogFilterScalar(const float* in, int n, const float* kernel, int radius, float* out);
 void dogFilter(const float* in, int n, const float* kernel, int radius, float* out);  // SIMD when available
+// Module estimate from sorted element edge positions: the 25th percentile of the element widths (Code 128:
+// >= 1/3 of the elements are 1 module wide). Same units as `edges`; 0 if n < 24. tmp: n - 1 floats.
+float moduleFromEdges(const float* edges, int n, float* tmp);
 // Builds a DoG kernel normalized to unit response on a unit ramp. Returns the radius (<= 12).
 int makeDogKernel(float sigma, float* kernel25);
 // Code-set decoding of (start, data..., checksum). Returns false on invalid sequences.

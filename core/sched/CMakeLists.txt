@@ -1,6 +1,7 @@
 # se_sched: per-frame deadline, cost model, work queue, adaptive degradation, tier config (agent G).
 add_library(se_sched STATIC scheduler.cpp)
 target_link_libraries(se_sched PUBLIC se_flags)
+target_compile_options(se_sched PRIVATE ${SE_OPT_SIZE})
 se_add_test(test_sched SOURCES scheduler_test.cpp LIBS se_sched)
 
 # clip_replay (agent K): real-time .seclip replay through se_process_frame (needs the api module).

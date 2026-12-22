@@ -195,6 +195,46 @@ TEST_CASE("code128 fixtures: GT candidate and localizer+reader") {
   }
 }
 
+TEST_CASE("code128 module estimate from element edges") {
+  std::vector<uint8_t> codes;
+  REQUIRE(encodeCode128("FIXTURE-01", 10, false, &codes));
+  const std::vector<uint8_t> w = codesToWidths(codes);
+  for (const float m : {1.2f, 2.f, 3.5f}) {
+    std::vector<float> e(1, 0.f), tmp(w.size() + 1);
+    for (const uint8_t k : w) e.push_back(e.back() + m * k);
+    CHECK(detail::moduleFromEdges(e.data(), int(e.size()), tmp.data()) == doctest::Approx(m));
+  }
+  // under 24 edges: no estimate
+  const float few[4] = {0, 2, 4, 8};
+  float tmp[4];
+  CHECK(detail::moduleFromEdges(few, 4, tmp) == 0.f);
+}
+
+// Measured module (Code128Info::moduleMeasuredPx) on the fixed fixtures, with no module hint. Sharp: within
+// -10%..+40% (1.2 px reads 1.66); blur merges narrow elements, so it reads high (3 px -> 4.4 / 5.8).
+TEST_CASE("code128 fixtures: measured module") {
+  const std::string dir = std::string(SE_TEST_DATA_DIR) + "/decode1d";
+  const auto rows = loadManifest(dir);
+  REQUIRE(rows.size() >= 10);
+  Code128Options opt;
+  std::vector<uint8_t> scratch(decodeCode128ScratchBytes(opt));
+  for (const auto& r : rows) {
+    if (r.module <= 0) continue;
+    Frame fr;
+    REQUIRE(readPGM((dir + "/" + r.file).c_str(), &fr));
+    Candidate c;
+    c.quad = r.quad;
+    c.angleRad = r.angle;
+    c.kind = CandidateKind::Linear1D;
+    Code128Info info;
+    decodeCode128(fr.view(), c, opt, nullptr, scratch.data(), scratch.size(), &info);
+    INFO(r.file << " truth " << r.module << " measured " << info.moduleMeasuredPx);
+    const bool blurred = r.file.rfind("defocus", 0) == 0 || r.file.rfind("motion", 0) == 0;
+    CHECK(info.moduleMeasuredPx >= 0.9f * r.module);
+    CHECK(info.moduleMeasuredPx <= (blurred ? 2.f : 1.4f) * r.module);
+  }
+}
+
 // Level-1 chunking (Code128Resume): fixtures that level 0 misses (core/tests/data/decode1d/l1chunk,
 // written by `bench_decode1d l1fixtures`). timeUp fires after `allow` polls in every call.
 namespace {

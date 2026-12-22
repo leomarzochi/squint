@@ -14,6 +14,8 @@ else()
   set(_se_d2_eh -fexceptions -fcxx-exceptions)
 endif()
 set_source_files_properties(qr_zxing_bridge.cpp tests/zx_ref.cpp PROPERTIES COMPILE_OPTIONS "${_se_d2_eh}")
+# Bit-stream / RS decoding is cold next to the finder and sampler (which keep -O3).
+set_property(SOURCE qr_decode.cpp qr_tables.cpp qr_zxing_bridge.cpp APPEND PROPERTY COMPILE_OPTIONS ${SE_OPT_SIZE})
 
 if (SE_BUILD_TESTS)
   # Test helpers (encoder, renderer, degradations, zxing reference): heap allocation allowed here.
