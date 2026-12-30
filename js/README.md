@@ -5,7 +5,7 @@ A WebAssembly QR Code and Code 128 scanner for the browser, built for hard camer
 ## Install
 
 ```sh
-npm install @leomarzochi/squint
+npm install @leomarzochi/squint   # not published yet: build from source, see the repository README
 ```
 
 The package ships ES modules, TypeScript types, the worker and three engine builds:
@@ -16,7 +16,7 @@ The package ships ES modules, TypeScript types, the worker and three engine buil
 | `engine-simd-st.{js,wasm}` | WASM SIMD, single thread (the common case) |
 | `engine-scalar-st.{js,wasm}` | browsers without WASM SIMD |
 
-The variant is picked at runtime (`variant: 'auto'`). Each `.wasm` is about 0.4 MB gzipped; the JS wrapper is under 35 KB gzipped.
+The variant is picked at runtime (`variant: 'auto'`). Each `.wasm` is about 0.27 MB gzipped (259 to 280 KB); the JS wrapper is about 31.5 KB gzipped.
 
 ## Usage
 

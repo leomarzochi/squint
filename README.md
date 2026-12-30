@@ -6,37 +6,26 @@
 
 <p align="center">
   <strong>A WebAssembly QR Code and Code 128 scanner that reads what other scanners squint at.</strong><br>
-  It handles motion blur, glare, low contrast, tiny codes and low light, and stays fast on low-end phones.
+  It is built for motion blur, glare, low contrast, tiny codes and low light on low-end phones.
 </p>
 
 <p align="center">
   <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-orange">
+  <img alt="Status: pre-1.0" src="https://img.shields.io/badge/status-pre--1.0-orange">
   <img alt="WASM SIMD128" src="https://img.shields.io/badge/WASM-SIMD128-654ff0">
-  <img alt="Engine size" src="https://img.shields.io/badge/engine-~400%20KB%20gz-2dd4bf">
   <img alt="Symbologies" src="https://img.shields.io/badge/codes-QR%20%7C%20Code%20128-0f172a">
   <a href="https://github.com/leomarzochi/squint/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leomarzochi/squint/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 ---
 
-## Why
+## What it is
 
-Browser scanners do well on sharp, well-lit codes. Real camera frames are often blurred, washed out by glare or dark. Squint is built for those frames. It has a C++20 core compiled to WebAssembly SIMD. That core adds its own preprocessing, localization, grayscale decoders and multi-frame fusion on top of [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp). All of it runs in a Web Worker, so the page stays responsive.
+Browser scanners do well on sharp, well-lit codes. Real camera frames are often blurred, washed out by glare, or dark. Squint is a C++20 core compiled to WebAssembly SIMD that adds its own preprocessing, localization, grayscale decoders and multi-frame fusion on top of [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp). Everything runs in a Web Worker, so the page stays responsive. A small TypeScript wrapper handles the camera, the worker and the results.
 
-## Results
+**Good fit if** you scan QR codes or Code 128 labels from a phone camera and your frames are often imperfect. **Not a fit if** you need other symbologies (EAN, Data Matrix, PDF417, ...) or several codes per frame: v1 reads QR and Code 128, one code at a time ([scope](docs/00-v1-scope.md)).
 
-These come from the synthetic hard-frame benchmark (quick suite, still images, native build). Full tables are in [bench/report/SCOREBOARD.md](bench/report/SCOREBOARD.md).
-
-| Metric | zxing-cpp (vanilla) | Squint |
-|---|---|---|
-| Read rate, hard buckets | 48.9% | **81.2%** |
-| Read rate, all buckets | — | **83.4%** |
-| Motion blur 8 px | 36.8% | **84%** |
-| Contrast 10% | — | **24%** (from 3%) |
-| False reads, 1M empty live frames | — | **0** (< 3e-6/frame) |
-
-On-device gates (≥ 15 fps on Cortex-A53-class phones) are still being verified.
+**Status: pre-1.0** (wrapper version 0.3.0, see [CHANGELOG.md](CHANGELOG.md)). `@leomarzochi/squint` is **not published on npm yet** (`npm view` returns 404 on 2026-12-30), so build from source. Nothing has been verified on a real phone fleet yet.
 
 ## Features
 
@@ -49,40 +38,65 @@ On-device gates (≥ 15 fps on Cortex-A53-class phones) are still being verified
 
 ## Quick start
 
+Try the demo (camera needs HTTPS or localhost). The engine must be built first, which needs the toolchain below:
+
+```sh
+wasm/build.sh simd-st        # builds dist/engine/ (needs Emscripten, see "Building from source")
+cd demo && npm ci && npm run dev
+```
+
+Use it from code (the package is not on npm yet; after you build it, `npm pack` in `js/` gives an installable tarball):
+
 ```ts
 import { createScanner } from '@leomarzochi/squint';
 
-const scanner = await createScanner({
-  symbologies: ['qr', 'code128'],
-  torch: 'auto',
-});
-
+const scanner = await createScanner({ symbologies: ['qr', 'code128'], torch: 'auto' });
 scanner.on('result', (r) => console.log(r.symbology, r.text));
-await scanner.attach(document.querySelector('#camera')!);
+await scanner.attach(document.querySelector('#camera')!); // a <video> or a container element
 // later: await scanner.destroy();
 ```
 
-The package README is [js/README.md](js/README.md). It covers serving the files, headers and CSP. The full API is in [docs/08-public-api.md](docs/08-public-api.md). Framework setup (Vite, Webpack 5, Next.js) is in the [integration guide](docs/10-integration-guide.md), and release notes are in [CHANGELOG.md](CHANGELOG.md).
-
-> The npm package `@leomarzochi/squint` has not been published yet.
+The package README is [js/README.md](js/README.md) (serving the files, headers, CSP). The full API is in [docs/08-public-api.md](docs/08-public-api.md). Framework setup (Vite, Webpack 5, Next.js) is in the [integration guide](docs/10-integration-guide.md).
 
 ## Building from source
 
-The build needs CMake ≥ 3.24, Ninja, Emscripten (latest) and Node 20.
+Needs CMake ≥ 3.24, Ninja, Emscripten (latest) and Node 20. These are the commands CI runs.
 
 ```sh
 # native build + unit tests
 cmake --preset native-release
 cmake --build build/native-release && ctest --test-dir build/native-release
 
-# WASM (simd-st, simd-mt, scalar-st)
-cmake --preset wasm-simd-st && cmake --build build/wasm-simd-st
+# WASM engine (simd-st, simd-mt, scalar-st) into dist/engine/
+wasm/build.sh
 
-# JS wrapper, tests, package
-cd js && npm install && npm test && npm run build
+# JS wrapper: typecheck, tests, build, size budget (run after wasm/build.sh)
+cd js && npm ci && npm run typecheck && npm test && npm run build && npm run size
 ```
 
-Benchmark: `bench/run.sh --suite quick`. The synthetic datasets are generated locally and are not in git.
+`npm test` and `npm run typecheck` work without the engine build; `npm run build` copies the engine and fails without it. Benchmark: `bench/run.sh --suite quick` (the synthetic datasets are generated locally, not in git).
+
+## Numbers
+
+Measured on 2026-12-29 on one Intel i7 Mac (native build for read rates, `main` branch). Not measured on phones.
+
+| What | Result | Source / conditions |
+|---|---|---|
+| Engine WASM, gzip | simd-st **273,683 B**, scalar-st 258,926 B, simd-mt 279,987 B | `npm run size` budget is 280 KB each (was 398 KB for simd-st before the P8 size work) |
+| JS wrapper, gzip | about 31.5 KB (budget 35 KB) | `npm run size` |
+| Synthetic quick suite | 1699 of 1976 read as stills, 1605 read live (each still fed twice) | `bench/run.sh --suite quick`; generated hard frames, not real photos |
+| zxing-cpp test samples | 155 of 158 stills, 143 live | `bench/datasets/zxing-samples` |
+| False reads | 0 in 100,000 generated 640x360 frames without codes | `se-bench --soak-deterministic` |
+
+Against vanilla zxing-cpp, the older scoreboard of 2026-12-08 ([bench/report/SCOREBOARD.md](bench/report/SCOREBOARD.md)) shows 81.8% vs 48.9% on the synthetic quick suite's hard buckets (stills, loaded machine, tree of that date), and 98.7% vs 92.4% on the zxing samples. It is not regenerated for the current tree. Synthetic frames favor what the pipeline was tuned for, so treat real-world rates as lower.
+
+## Known limits
+
+- Only QR and Code 128, one code at a time.
+- Strong glare and foil often fail: 8 of 11 real hard clips (recorded on one phone) are not read. QR on foil and badly wrinkled QR also still fail often. Badly worn Code 128 now reads, but slowly: about 1 s median to the first read on the one such clip we have (desktop, live budget).
+- Slow-phone numbers are simulated by scaling the clock, not measured on devices.
+- The false-read soak was not run at 1280x720 on the current build.
+- The `simd-mt` and `scalar-st` builds are tested less than `simd-st`.
 
 ## Repository layout
 
@@ -110,19 +124,12 @@ Benchmark: `bench/run.sh --suite quick`. The synthetic datasets are generated lo
 | 06 | [Performance](docs/06-performance.md) | Budgets, scheduler, build flags, memory |
 | 07 | [Benchmark & QA](docs/07-benchmark-and-qa.md) | Datasets, metrics, harness |
 | 08 | [Public API](docs/08-public-api.md) | TypeScript contract and worker protocol |
-| 09 | [Roadmap & tasks](docs/09-roadmap-tasks.md) | Phases P0–P7 with acceptance criteria |
-
-## Targets
-
-- **Devices:** Cortex-A53/A55 Android Go-class phones (Chrome) and iPhone 8 / SE2 (Safari 16.4+).
-- **Speed:** at most 30 ms per processed frame on the low tier, ≥ 15 fps, and a first read in under 400 ms in normal light.
-- **Size:** at most 450 KB gzipped for WASM plus model, and under 35 KB for the JS wrapper.
-- **Safety:** fewer than 1 false read in 100,000 decoded results.
+| 09 | [Roadmap & tasks](docs/09-roadmap-tasks.md) | Phases P0–P8 with acceptance criteria |
 
 ## Contributing
 
-Development so far has been done by coding agents working phase by phase. The rules they follow are in [AGENTS.md](AGENTS.md). Per-agent notes are in `status/`.
+Most development so far was done by coding agents working phase by phase. Their rules are in [AGENTS.md](AGENTS.md) and per-task notes are in `status/`. The roadmap is [docs/09-roadmap-tasks.md](docs/09-roadmap-tasks.md).
 
 ## License
 
-[Apache-2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE).
+[Apache-2.0](LICENSE). Bundled third-party code and its licenses are listed in [NOTICE](NOTICE): zxing-cpp (Apache-2.0, patches in [third_party/PATCHES.md](third_party/PATCHES.md)), SIMDe (MIT, native builds only) and doctest (MIT, tests only).
