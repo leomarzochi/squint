@@ -137,6 +137,50 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
 - [ ] **P7.4 Demo hosted over HTTPS** for field testing.
 
 ---
+## P8: Tiny and fast (audit of 2026-12-29)
+**Goal:** engine ≤ 175 KB gzip (≤ 155 KB Brotli), no read-rate loss, 0 false reads, less time spent on frames that do not decode. **Do these before the open P6/P7 items that do not need the owner.**
+
+**Where the 398 KB (gzip, simd-st) goes.** Cumulative scratch builds, one machine, emcc 7.0.1:
+
+| Build | gzip | Brotli | Reads |
+|---|---|---|---|
+| Today | 398 KB | 326 KB | baseline |
+| No zxing charset tables (`ZXING_ENABLE_UNICODE=OFF`) | 296 KB | | not benchmarked; non-Latin text needs P8.1 |
+| + only the Code 128 reader from zxing 1D | 271 KB | | not benchmarked |
+| + no zxing QR detector | 224 KB | 193 KB | not benchmarked |
+| No zxing detector at all | 195 KB | 170 KB | loses reads, see P8.4 |
+| + everything at `-Os` (debug prints also stubbed, about 1 KB) | **173 KB** | **153 KB** | loses reads, see P8.4 |
+
+The `-Os` build is not slower on the 23 replay clips under node (median 11.5 to 11.6 ms per frame, against 11.4 to 11.7 ms today). Phones are not measured.
+
+**What must stay.** The ML localizer: without it, synth-quick still reads drop 1676 → 1579, live reads 1529 → 1474, and 47 of the 48 low-contrast (10% and 15%) Code 128 still reads are lost.
+
+- [x] **P8.1 Move text decoding to the browser.** Drop the zxing charset tables (−102 KB gzip). The engine hands over raw bytes plus the encoding, and the worker uses `TextDecoder`. Switching the zxing option off alone is wrong: it returns empty text for Kanji, Shift_JIS, GB18030, Big5 and EUC-KR content. *Accept:* same `text` as today for every encoding, including a symbol that mixes encodings.
+  - *Result (fa9b85c, with P8.2):* gzip simd-st 397,969 → 271,931, scalar-st → 256,961, simd-mt → 277,898. 14 charset fixtures give the same text as the old engine. Native keeps the tables.
+- [x] **P8.2 Link only the Code 128 reader from zxing 1D** (−25 KB gzip). Record it in `third_party/PATCHES.md`. *Accept:* reads unchanged.
+- [x] **P8.3 Fix the live still-image bench.** `ours-live` keeps tracks and the 1.5 s cooldown between unrelated images. With `--live-twice`, synth-quick shows 1419 reads instead of 1529, and zxing-samples 78 instead of 142. Earlier `--live-twice` figures are too low. *Accept:* fresh state per image; the soak is unchanged.
+  - *Result (fa9b85c):* fresh engine per image; 1529 and 142 confirmed.
+- [ ] **P8.4 Replace the zxing detector** (about −75 KB gzip after P8.1 and P8.2). **Depends on:** P8.1, P8.2. This brings the code back to ADR-2 (zxing for bitstream decoding only). Turning it off today (`SE_ENGINE_NO_ZXING`) costs:
+  - synth-quick still 1676 → 1621 (54 of the 55 are Code 128, mostly blur) and live 1529 → 1522
+  - zxing-samples still 155 → 132 and live 142 → 125
+  - Causes seen in the lost samples: very small images, 1 to 2 px modules, inverted QR, Code 128 cut at the image edge, steep perspective, and QR Model 1 (decide whether it is in scope).
+  - *Accept:* with zxing off, no suite reads less than today. Then delete the detector code.
+- [ ] **P8.5 Build all code at `-Os`,** and return to `-O3` only for kernels that measure slower (about −20 KB gzip). **Depends on:** P8.4 for the full gain. *Accept:* p95 within 5% on every bucket in WASM, and on a phone (owner).
+- [ ] **P8.6 Lower the size budgets** in CI after each cut, so the size cannot creep back. Serve the wasm with Brotli and say so in the integration guide.
+  - *Partly done (fa9b85c):* budget 470 → 280 KB. Brotli and the guide note are open.
+- [ ] **P8.7 Close the live gap.** With P8.3 fixed and no deadline, live still reads less than still mode: 1529 against 1676. Largest gaps: blur-motion-8 (70 → 33), blur-motion-12 (52 → 26), blur-defocus-2 (62 → 41). Find which live-only limits cause it. *Accept:* reads gained with 0 false reads in both 50k soaks.
+  - *Partly done (fa9b85c):* two gates relaxed, live 1529 → 1582 and 142 → 143, 0 false in both 50k soaks. Remaining causes: `status/RLive.md`.
+- [ ] **P8.8 Spend less on frames that fail.** Decoding is about 6 of the 9 ms mean frame time on the replay clips, localization about 2 ms. An earlier trace of the Bent QR clip spent about 770 ms on Code 128 steps and 17 ms on QR steps (`status/Q.md`). Give QR steps a guaranteed share of the budget, and skip Code 128 steps when a strong QR candidate is present. *Accept:* lower mean frame time, and no clip reads later.
+- [ ] **P8.9 Real clips first.** Live reads 3 of the 11 real clips at best (Bent only at a 60 ms budget), although synthetic reads are 77% to 85%. The synthetic set does not represent glare on foil and curved surfaces. Record the P2.6 clips (**owner-only**), then make real-clip reads the main gate.
+- [ ] **P8.10 Phone timing (owner-only).** Every speed figure here comes from a desktop Intel i7. Nothing has been checked against the 30 ms budget on a low-end phone.
+- [x] **P8.12 Time budget by device and the idle bug.** *Done in fa9b85c.* The engine took the 8 fps idle rate for a slow device, stripped its decoder and never recovered on phones (capped at 20 fps, recovery needed more than 20). It now uses engine time per frame. Budgets: low 100 ms, mid 60 ms, high 33 ms, and 40% of that for failing frames. Simulated slow CPU (engine clock sped up, 23 clips, 5 runs each, old → new, combined with P8.7): 4x slower 68 → 80 of 115 runs, 8x slower 49 → 75. The simulation is uniform, so a phone check is still needed (P8.10).
+- [ ] **P8.13 Faster start.** On the first visit the tier benchmark takes about 165 to 230 ms before the worker reports ready (it is cached for 7 days). Start on the low profile at once and measure the tier from real frames instead.
+- [ ] **P8.11 Housekeeping.** Remove the tracked `core/api/pipeline.cpp.orig` and the unused `core/ml/weights_v2.h` to `weights_v4.h` (v4 is still reachable through `SE_ML_USE_V4`). The local `build/` directory holds 3.9 GB of old agent builds.
+
+**Order:** P8.1, P8.2 and P8.3 in parallel, then P8.4 and P8.7, then P8.5 and P8.8. P8.9 and P8.10 can start any time and carry the most risk.
+
+**Looked at and rejected:** rewriting in the Blood language (pre-alpha, no expected speed gain, and zxing-cpp stays in C++); stripping debug prints (about 1 KB); removing the ML localizer.
+
 
 ## Resolved questions (2026-11-26, see [00-v1-scope.md](00-v1-scope.md))
 - License: **open source, Apache-2.0**.

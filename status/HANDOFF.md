@@ -20,6 +20,17 @@ Last updated: 2026-12-18 (after 6235bdb). Coordinator notes for resuming the Squ
 - **S10** Code 128 edge-agree (path 1) allows 1 soft edit instead of 2 when nSym <= 4 (1280x720 false read clip 341 f5 "Z{u"; quick reads 1676 = 1676, 0 false; 50k soaks 640x360 both seeds 0 false). Risk: a real code with <= 3 data symbols that needs 2 edits on path 1 no longer reads there. Fixture c341_seed20261208_720p_f05_crop.pgm.
 - JS: camera-lost, iOS focus-kick mapping, model version in `ready`, demo resume button.
 
+## Audit 2026-12-29
+- New plan: **P8 in docs/09** (tiny + fast). Target <= 175 KB gz (was 398, now 272). Order: P8.1-P8.3, then P8.4 + P8.7, then P8.5 + P8.8.
+- Size: charset tables 102 KB gz, unused zxing 1D readers 25 KB, zxing detector ~75 KB, all `-Os` ~20 KB (not slower under node).
+- zxing detector NOT removable yet: zxing-samples live 142 -> 125, still 155 -> 132. ML stays (low-contrast C128 dies without it).
+- `--live-twice` bench leaks state between images: true live reads synth-quick 1529 (not 1419), zxing-samples 142 (not 78).
+- **Merged into local main as fa9b85c, NOT pushed:** P8.1 + P8.2 (size), P8.3 (bench reset), P8.7 part (live gates, status/RLive.md), P8.12 (idle bug + budgets).
+- Combined numbers: gz simd-st 271,931 / scalar 256,961 / mt 277,898. Still 1676 + 155 (same). Live-twice 1529 -> 1582 and 142 -> 143. 0 false. ctest native 13/13, WASM 14/14 0 warnings, js 114, typecheck + build OK.
+- Slow-CPU simulation (old -> new, runs of 115): x2 75 -> 80, x4 68 -> 80, x8 49 -> 75. 50k soaks on the combined build (640x360, both seeds): 0 false.
+- Not checked: phone, 720p soak, scripts/ci.sh in full.
+- Next: P8.13 (start), P8.8 (failing frames), P8.4 (zxing detector).
+
 ## Open items (priority order)
 1. **No open false reads.** 1280x720 20k soak at the default seed on HEAD ead5a3e: 0 false (wall 861 s, engine median 26.8 ms, p95 115.9 ms). 1920x1080 10k soak, default seed: 0 false (wall 605 s, engine median 34.6 ms, p95 166 ms, 95% bound 0.0003). Soak coverage is complete for 640x360, 1280x720, 1920x1080.
 2. **Owner phone tests:** outline fix, focus kick, camera unplug, QR speed, Code 128 (Hard_angle live), beep/fps/heat, 150+ clips on 3 phones, simd-mt (needs COOP/COEP), HTTPS demo host. Demo: `wasm/build.sh simd-st`, then `cd demo && npm run dev -- --host`, open `https://<mac-ip>:8890/` on the phone.
