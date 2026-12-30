@@ -25,7 +25,9 @@ TierConfig tierConfig(int tier);
 // cascade resumes on the next (fresh) frame through the tracker's resume position (carry-over).
 struct BudgetPolicy {
   float blurSharp = 0.25f;  // normalized sharpness (0..1) below which a frame counts as blurry
-  double capMs = 12.0;      // soft budget of a blurry / failing frame (never above the caller's budget)
+  double capMs = 12.0;      // soft budget of a blurry / failing frame (never above the caller's budget); 0 = no cap and
+                            // no load adaptation (deterministic runs)
+  double capShare = 0.4;    // the cap is at least this share of the caller's budget: slow devices get longer budgets
   int failStreak = 2;       // frames in a row that hit the deadline without a read -> cap sharp frames too
   int fullEvery = 0;        // in a capped run, every Nth frame gets the full budget; 0 = never (best on clips)
 };
@@ -131,18 +133,19 @@ class WorkQueue {
 };
 
 // ---- Adaptive degradation (docs/06) ------------------------------------------------------------
-// Processed fps (from the frame timestamps) below 12 for 2 s -> shrink the max cascade level and N by
-// one step; above 20 for 2 s -> grow back by one step, up to the tier configuration.
+// Mean engine time per frame above 1/12 s for 2 s -> shrink the max cascade level and N by one step;
+// below 1/20 s for 2 s -> grow back by one step, up to the tier configuration.
 class Adaptive {
  public:
   static constexpr float kLowFps = 12.f, kHighFps = 20.f;
   static constexpr double kHoldMs = 2000.0;
   void reset(const TierConfig& base);
   void setBase(const TierConfig& base);  // tier change: keep the measured fps, clamp the caps
-  void onFrame(double tsMs);
+  // busyMs: engine time of the frame. Not the frame interval: JS idles at 8 fps on purpose, which is not a slow device.
+  void onFrame(double tsMs, double busyMs);
   int maxLevel() const { return maxLevel_; }
   int nCandidates() const { return n_; }
-  float fps() const { return fps_; }
+  float fps() const { return fps_; }  // sustainable rate: 1000 / mean engine ms
   int steps() const { return steps_; }   // degradation steps currently applied (0 = none)
 
  private:
@@ -150,7 +153,7 @@ class Adaptive {
   int maxLevel_ = 6, n_ = 4, steps_ = 0;
   double lastTs_ = -1, lowSince_ = -1, highSince_ = -1;
   float fps_ = 0;
-  float emaInterval_ = 0;
+  float emaBusy_ = 0;
 };
 
 }  // namespace se

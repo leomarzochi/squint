@@ -4,7 +4,10 @@ All notable user-visible changes to `squint` are listed here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+- Fixed: after several seconds with no code in view, the engine took the 8 fps idle rate for a slow device, degraded its decoder and never recovered at the 20 fps phone cap. It now uses the engine time per frame.
+- Faster first read on slow phones: the frame budget is 100 ms on tier-low and 60 ms on mid (was 30 and 33).
+- Live mode reads more motion-blurred QR codes and more damaged or blurred Code 128.
+- Engine wasm 398 → 272 KB gz (simd-st): zxing charset tables are gone from the WASM build (the worker decodes Big5, GBK, GB18030, EUC-KR, Shift_JIS, ISO 8859-x and Windows code pages with `TextDecoder`), and only the Code 128 row reader is compiled into zxing. Result `text` and `bytes` are unchanged. Size budget lowered from 470 to 280 KB gz per engine wasm.
 
 ## [0.3.0] - 2026-12-17
 

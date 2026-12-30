@@ -30,9 +30,12 @@ export interface TierProfile {
   ml: boolean;
 }
 
+// budgetMs is a ceiling for a frame with an undecoded candidate, not a typical cost: slower devices need more wall time
+// for the same work (4x slower CPU, replay clips: 30 ms reads 52 of 115 runs, 100 ms reads 79). Failing or blurry frames
+// get 40% of it (BudgetPolicy::capShare).
 export const TIER_PROFILES: Record<Tier, TierProfile> = {
-  low: { tier: 'low', width: 1280, height: 720, budgetMs: 30, maxCascadeLevel: 4, ml: true },
-  mid: { tier: 'mid', width: 1280, height: 720, budgetMs: 33, maxCascadeLevel: 6, ml: true },
+  low: { tier: 'low', width: 1280, height: 720, budgetMs: 100, maxCascadeLevel: 4, ml: true },
+  mid: { tier: 'mid', width: 1280, height: 720, budgetMs: 60, maxCascadeLevel: 6, ml: true },
   high: { tier: 'high', width: 1920, height: 1080, budgetMs: 33, maxCascadeLevel: -1, ml: true },
 };
 

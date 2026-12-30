@@ -11,7 +11,14 @@ namespace {
 
 class Ours : public Engine {
  public:
-  Ours() {
+  Ours() { create(); }
+  ~Ours() override {
+    if (e_) se_destroy(e_);
+  }
+  void decode(const uint8_t* y, int w, int h, DecodeOutput& out) override { run(y, w, h, -1, 0, out); }
+
+ protected:
+  void create() {
     se_config cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.symbologies = SE_SYM_QR | SE_SYM_CODE128;
@@ -19,12 +26,6 @@ class Ours : public Engine {
     cfg.max_height = 4096;
     e_ = se_create(&cfg);
   }
-  ~Ours() override {
-    if (e_) se_destroy(e_);
-  }
-  void decode(const uint8_t* y, int w, int h, DecodeOutput& out) override { run(y, w, h, -1, 0, out); }
-
- protected:
   // tsMs < 0: still image (se_decode_image, full cascade); else live frame (se_process_frame, tracker state kept).
   void run(const uint8_t* y, int w, int h, double tsMs, double budgetMs, DecodeOutput& out) {
     if (!e_) return;
@@ -56,7 +57,7 @@ class Ours : public Engine {
 };
 
 // ours-live: the same engine through se_process_frame (live path: budget, tracker, confirmation, fusion).
-// For stills (suite runs) every image is an unrelated "frame"; for the soak, frames come as coherent clips.
+// For stills (suite runs) main.cpp calls reset() before every image; for the soak, frames come as coherent clips.
 class OursLive final : public Ours {
  public:
   void decode(const uint8_t* y, int w, int h, DecodeOutput& out) override {
@@ -66,8 +67,16 @@ class OursLive final : public Ours {
   void decodeFrame(const uint8_t* y, int w, int h, double tsMs, double budgetMs, DecodeOutput& out) override {
     run(y, w, h, tsMs, budgetMs, out);
   }
+  // A new engine: tracks, duplicate cool-down, weak reads, frame counter, budget streaks and costs all start fresh.
+  void reset() override {
+    if (e_) se_destroy(e_);
+    create();
+    ts_ = 0;
+    if (deterministic_) setDeterministic();
+  }
   // The only wall-clock use left once the budget is huge is the blurry/failing-frame cap (BudgetPolicy).
   void setDeterministic() override {
+    deterministic_ = true;
     if (!e_) return;
     se::BudgetPolicy bp = e_->sched.policy();
     bp.capMs = 0;
@@ -76,6 +85,7 @@ class OursLive final : public Ours {
 
  private:
   double ts_ = 0;
+  bool deterministic_ = false;
 };
 
 EngineRegistrar reg("ours", "squint via C ABI se_decode_image (core/api/api.h)",

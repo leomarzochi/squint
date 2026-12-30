@@ -30,13 +30,13 @@ done
 echo "== JS wrapper =="
 npm --prefix js run build >/dev/null
 
-echo "== size budget (hard caps: each engine wasm <= 470 KB gz, JS wrapper <= 35 KB gz) =="
+echo "== size budget (hard caps: each engine wasm <= 280 KB gz, JS wrapper <= 35 KB gz) =="
 fail=0
 gzsize() { gzip -9c <"$1" | wc -c | tr -d ' '; }
 for f in dist/engine/engine-*.wasm; do
   gz=$(gzsize "$f")
-  printf "%-24s gz %7d B (budget 470 KB)\n" "$(basename "$f")" "$gz"
-  [ "$gz" -le $((470 * 1024)) ] || { echo "  OVER BUDGET"; fail=1; }
+  printf "%-24s gz %7d B (budget 280 KB)\n" "$(basename "$f")" "$gz"
+  [ "$gz" -le $((280 * 1024)) ] || { echo "  OVER BUDGET"; fail=1; }
 done
 # wrapper = every js/dist .js except the engine-* glue (same set as js/scripts/size-check.mjs)
 wrap=0

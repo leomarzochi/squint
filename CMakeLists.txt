@@ -67,7 +67,14 @@ foreach(fmt AZTEC DATAMATRIX MAXICODE PDF417)
 endforeach()
 set(ZXING_ENABLE_1D ON CACHE BOOL "" FORCE)
 set(ZXING_ENABLE_QRCODE ON CACHE BOOL "" FORCE)
+# WASM drops zxing's charset tables (~100 KB gz): the engine hands non-UTF-8 text to the JS worker as raw
+# bytes + ECI (third_party/PATCHES.md S-2). Native keeps them (tests, se-bench).
+if (EMSCRIPTEN)
+  set(ZXING_ENABLE_UNICODE OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(third_party/zxing-cpp EXCLUDE_FROM_ALL)
+# ODReader builds only the Code 128 row reader (patch S-1); the other 1D readers are never linked.
+target_compile_definitions(ZXing PRIVATE SE_ONLY_CODE128)
 # zxing throws AND catches internally (e.g. QRDecoder on malformed bit streams), so in WASM it needs
 # real exception catching or a bad symbol aborts the module. Our own code stays -fno-exceptions;
 # only zxing and core/api/zxing_bridge.cpp get these flags.
@@ -89,13 +96,6 @@ if (EMSCRIPTEN)
   target_link_options(ZXing INTERFACE ${SE_ZXING_EH_FLAGS})
   # zxing forces PIC; the engine is one static module, so plain non-PIC code is smaller.
   set_target_properties(ZXing PROPERTIES POSITION_INDEPENDENT_CODE OFF)
-  # ODReader links every 1D reader, but we only ask zxing for Code 128: the others never run.
-  # -Os them, outside zxing's PCH (built at -O3).
-  set(_se_zx_cold_1d CodabarReader Code39Reader Code93Reader DataBarCommon DataBarReader DataBarExpandedReader
-                     DataBarLimitedReader DXFilmEdgeReader ITFReader TelepenReader MultiUPCEANReader UPCEANCommon)
-  list(TRANSFORM _se_zx_cold_1d REPLACE "(.+)" "third_party/zxing-cpp/core/src/oned/OD\\1.cpp")
-  set_source_files_properties(${_se_zx_cold_1d} DIRECTORY third_party/zxing-cpp/core
-    PROPERTIES COMPILE_OPTIONS "${SE_OPT_SIZE}" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 add_library(doctest INTERFACE)

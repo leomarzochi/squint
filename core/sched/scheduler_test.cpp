@@ -66,30 +66,44 @@ TEST_CASE("cost model attack/decay") {
   CHECK(m.estimate(Stage::LocQr, 200.0) > 1.0);
 }
 
-TEST_CASE("adaptive: < 12 fps for 2 s degrades, > 20 fps grows back") {
+TEST_CASE("adaptive: engine time above 1/12 s for 2 s degrades, below 1/20 s grows back") {
   Adaptive a;
   a.reset(tierConfig(2));
   double ts = 0;
-  for (int i = 0; i < 40; ++i) a.onFrame(ts += 33);  // 30 fps
+  for (int i = 0; i < 40; ++i) a.onFrame(ts += 33, 10);  // 30 fps
   CHECK(a.steps() == 0);
   CHECK(a.maxLevel() == 6);
-  for (int i = 0; i < 30; ++i) a.onFrame(ts += 125);  // 8 fps for 3.75 s
+  for (int i = 0; i < 30; ++i) a.onFrame(ts += 125, 125);  // 8 fps for 3.75 s
   CHECK(a.steps() >= 1);
   CHECK(a.maxLevel() <= 5);
   CHECK(a.nCandidates() <= 3);
   const int degraded = a.steps();
-  for (int i = 0; i < 400 && a.steps() > 0; ++i) a.onFrame(ts += 33);
+  for (int i = 0; i < 400 && a.steps() > 0; ++i) a.onFrame(ts += 33, 10);
   CHECK(a.steps() == 0);
   CHECK(degraded > 0);
   CHECK(a.maxLevel() == 6);
   CHECK(a.nCandidates() == 4);
   // floors
-  for (int i = 0; i < 2000; ++i) a.onFrame(ts += 200);
+  for (int i = 0; i < 2000; ++i) a.onFrame(ts += 200, 200);
   CHECK(a.maxLevel() >= 1);
   CHECK(a.nCandidates() >= 1);
   // a pause (gap > 2 s) resets the fps measurement
-  a.onFrame(ts += 5000);
+  a.onFrame(ts += 5000, 10);
   CHECK(a.fps() == 0);
+}
+
+TEST_CASE("adaptive: a low frame rate alone (JS idles at 8 fps with no code in view) never degrades") {
+  Adaptive a;
+  a.reset(tierConfig(1));
+  double ts = 0;
+  for (int i = 0; i < 400; ++i) a.onFrame(ts += 125, 12);  // 50 s of idle
+  CHECK(a.steps() == 0);
+  CHECK(a.maxLevel() == 4);
+  // degraded by real load: recovers at the 20 fps phone cap
+  for (int i = 0; i < 40; ++i) a.onFrame(ts += 125, 120);
+  CHECK(a.steps() > 0);
+  for (int i = 0; i < 400; ++i) a.onFrame(ts += 50, 12);
+  CHECK(a.steps() == 0);
 }
 
 TEST_CASE("budget shaping: blurry and failing frames are capped, sharp frames keep the budget") {
@@ -105,8 +119,13 @@ TEST_CASE("budget shaping: blurry and failing frames are capped, sharp frames ke
   s.beginAt(schedNowMs(), 33.0);
   CHECK(s.shapeBudget(0.1f));
   CHECK(s.capped());
-  CHECK(s.timeLeft() <= s.policy().capMs + 0.01);
-  CHECK(s.timeLeft() > s.policy().capMs - 5.0);
+  CHECK(s.timeLeft() <= 0.4 * 33.0 + 0.01);
+  CHECK(s.timeLeft() > 0.4 * 33.0 - 5.0);
+  // slow device: long caller budget, the cap grows with it
+  s.beginAt(schedNowMs(), 100.0);
+  CHECK(s.shapeBudget(0.1f));
+  CHECK(s.timeLeft() <= 40.01);
+  CHECK(s.timeLeft() > 35.0);
   // a smaller caller budget is never raised
   s.beginAt(schedNowMs(), 5.0);
   CHECK_FALSE(s.shapeBudget(0.1f));

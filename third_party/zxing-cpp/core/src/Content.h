@@ -27,6 +27,9 @@ class Content
 
 	void switchEncoding(ECI eci, bool isECI);
 	std::string render(bool withECI) const;
+#if !ZXING_ENABLE_UNICODE
+	std::string renderOrRaw() const; // [web-scan-engine patch S-2]
+#endif
 
 public:
 	struct Encoding
@@ -72,7 +75,7 @@ public:
 
 	std::string text(TextMode mode) const;
 	std::wstring utfW() const; // utf16 or utf32 depending on the platform, i.e. on size_of(wchar_t)
-	std::string utf8() const { return render(false); }
+	std::string utf8() const { return text(TextMode::Plain); }
 
 	ByteArray bytesECI() const;
 	CharacterSet guessEncoding() const;

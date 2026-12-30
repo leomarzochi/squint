@@ -80,6 +80,12 @@ constexpr float kInvertedMinDensity = 0.5f;  // C128 L0 found edges but no start
 constexpr float kC5MaxModule = 2.0f;          // localizer estimate
 constexpr float kC5MaxMeasuredModule = 3.0f;  // L0 line-0 measurement (25th pct of element widths)
 constexpr float kQ5MaxModuleStill = 2.0f;
+// Live gates (reads / cost: status/RLive.md)
+constexpr int kPrepMinAnchored = 4;        // L0 partial this long: a real 1D code, stretch / CLAHE worth a try at any contrast
+constexpr float kDeblurSharp = 0.45f;      // below: deblur always
+constexpr float kQ6MotionSharp = 0.7f;     // QR, up to here: noise hides the blur, deblur if the crop shows a clear motion PSF
+constexpr float kQ6MotionMinLen = 5.f;
+constexpr float kQ6MotionMinConf = 0.35f;
 
 bool isQrStep(int s) { return s >= kQ0Raw && s <= kQMlQuad; }
 bool is1DStep(int s) { return s >= kC0Raw && s <= kC7Temporal; }
@@ -250,6 +256,13 @@ void cropStats(const ImageView& v, int* p2, int* p98, float* mean) {
 
 enum class Prep { Stretch, Clahe, Sauvola20, Sauvola34, Sauvola50, Upsample, Deblur, Temporal };
 
+// Live: the item's track moves fast enough to expect motion blur.
+bool movingTrack(const Ctx& x, const Item& it) {
+  if (it.track < 0) return false;
+  const PointF v = x.e->tracker.at(it.track).velocity();
+  return std::fabs(v.x) + std::fabs(v.y) > 3.f;
+}
+
 // Builds the preprocessed crop for `p`. Returns false if the step does not apply (live mode
 // conditions) or failed. *scale = crop px per frame px.
 bool prepCrop(Ctx& x, const Item& it, Prep p, const Box& b, ImageView* out, float* scale) {
@@ -267,7 +280,7 @@ bool prepCrop(Ctx& x, const Item& it, Prep p, const Box& b, ImageView* out, floa
   switch (p) {
     case Prep::Stretch: {
       const int range = p98 - p2;
-      if (!x.still && range >= 80 && mean >= 60) return false;
+      if (!x.still && it.c128Anchored < kPrepMinAnchored && range >= 80 && mean >= 60) return false;
       if (range < 4) return false;
       ImageView dst = e->arena.allocImage(b.w, b.h);
       if (!dst.data) return false;
@@ -287,7 +300,7 @@ bool prepCrop(Ctx& x, const Item& it, Prep p, const Box& b, ImageView* out, floa
       break;
     }
     case Prep::Clahe: {
-      if (!x.still && p98 - p2 >= 100) return false;
+      if (!x.still && it.c128Anchored < kPrepMinAnchored && p98 - p2 >= 100) return false;
       ImageView dst = e->arena.allocImage(b.w, b.h);
       if (!dst.data) return false;
       ClaheParams cp;
@@ -346,6 +359,9 @@ bool prepCrop(Ctx& x, const Item& it, Prep p, const Box& b, ImageView* out, floa
         }
       }
       const MotionPsf psf = estimateMotionPsf(src, e->arena, hint);
+      if (!x.still && x.sharp01 >= kDeblurSharp && !movingTrack(x, it) &&
+          (psf.lengthPx < kQ6MotionMinLen || psf.confidence < kQ6MotionMinConf))
+        return false;
       if (psf.lengthPx >= 2.5f && psf.confidence > 0.2f)
         ok = wienerDeblur1D(src, dst, psf.angleRad, psf.lengthPx, snr, e->arena) == Status::Ok;
       else
@@ -718,12 +734,8 @@ bool enabled(const Ctx& x, const Item& it, int step) {
     case kQ5Upsample:
       return mod > 0 ? mod < (x.still ? kQ5MaxModuleStill : 2.5f) : x.still;
     case kC6Deblur:
-    case kQ6Deblur: {
-      if (x.still || x.sharp01 < 0.45f) return true;
-      if (!t) return false;
-      const PointF v = t->velocity();
-      return std::fabs(v.x) + std::fabs(v.y) > 3.f;
-    }
+    case kQ6Deblur:  // QR above kDeblurSharp: prepCrop then asks for a clear motion PSF
+      return x.still || x.sharp01 < (step == kQ6Deblur ? kQ6MotionSharp : kDeblurSharp) || movingTrack(x, it);
     case kC7Temporal:
     case kQ7Temporal: {
       if (x.still || !t || x.e->history.size() < 2 || x.noiseFull < 6.f) return false;
@@ -1280,7 +1292,6 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
   if (!x.c128Scratch || !x.qrScratch || !x.soft) return -static_cast<int>(Status::OutOfMemory);
 
   if (!still) {
-    e->adaptive.onFrame(tsMs);
     x.seq = ++e->seq;
   }
   x.maxLevel = still ? 6 : std::min(e->adaptive.maxLevel(), e->tier.maxLevel);
@@ -1558,7 +1569,10 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
     }
   }
   if (x.useTracker) e->tracker.endFrame(x.seq);
-  if (!still) S.endFrame(e->resultCount > 0 || x.stop, (x.flags & SE_PIPE_DEADLINE_HIT) != 0);
+  if (!still) {
+    S.endFrame(e->resultCount > 0 || x.stop, (x.flags & SE_PIPE_DEADLINE_HIT) != 0);
+    if (S.policy().capMs > 0) e->adaptive.onFrame(tsMs, S.elapsed());  // off in deterministic bench / soak runs
+  }
   T.tracks = x.useTracker ? e->tracker.liveCount() : 0;
   T.cascade_steps = x.steps;
   T.adaptive_steps = still ? 0 : e->adaptive.steps();

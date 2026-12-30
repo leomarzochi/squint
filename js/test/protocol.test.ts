@@ -62,7 +62,7 @@ describe('protocol', () => {
     expect(planeLayout('RGBA', 4, 2)).toBeNull();
   });
   it('applyTier fills defaults but keeps explicit values', () => {
-    expect(applyTier(cfg(), 'mid')).toMatchObject({ tier: 'mid', budgetMs: 33, maxCascadeLevel: 6 });
+    expect(applyTier(cfg(), 'mid')).toMatchObject({ tier: 'mid', budgetMs: 60, maxCascadeLevel: 6 });
     expect(applyTier(cfg({ budgetMs: 10, maxCascadeLevel: 2 }), 'high')).toMatchObject({ budgetMs: 10, maxCascadeLevel: 2 });
   });
 });

@@ -182,10 +182,46 @@ std::string Content::render(bool withECI) const
 #endif
 }
 
+#if !ZXING_ENABLE_UNICODE
+// [web-scan-engine patch S-2] Without charset tables render() returns {} for any non-ASCII/UTF-8/Latin-1 block.
+// Plain text then becomes 0xFF (never valid UTF-8) + blocks of [eci u16 LE][len u16 LE][bytes]. Blocks we can convert
+// are ECI 26 (UTF-8), the others raw in their ECI (Binary/Unknown = 899) for the host to decode (TextDecoder).
+std::string Content::renderOrRaw() const
+{
+	auto res = render(false);
+	if (!res.empty() || empty() || !canProcess())
+		return res;
+	res = '\xFF';
+	auto fallbackCS = defaultCharset;
+	if (!hasECI && fallbackCS == CharacterSet::Unknown)
+		fallbackCS = guessEncoding();
+	ForEachECIBlock([&](ECI eci, int begin, int end) {
+		auto inEci = IsText(eci) ? eci : eci == ECI::Unknown ? ToECI(fallbackCS) : ECI::Binary;
+		auto view = bytes.asView(begin, end - begin);
+		auto utf8 = BytesToUtf8(view, inEci);
+		if (!utf8.empty())
+			inEci = ECI::UTF8;
+		else
+			utf8.assign(view.begin(), view.end());
+		const unsigned e = inEci == ECI::Unknown ? 899 : static_cast<unsigned>(ToInt(inEci));
+		for (size_t off = 0; off < utf8.size(); off += 0xFFFF) {
+			const unsigned n = static_cast<unsigned>(std::min<size_t>(0xFFFF, utf8.size() - off));
+			res += {char(e & 255), char(e >> 8), char(n & 255), char(n >> 8)};
+			res.append(utf8, off, n);
+		}
+	});
+	return res;
+}
+#endif
+
 std::string Content::text(TextMode mode) const
 {
 	switch (mode) {
+#if !ZXING_ENABLE_UNICODE
+	case TextMode::Plain: return renderOrRaw();
+#else
 	case TextMode::Plain: return render(false);
+#endif
 	case TextMode::ECI: return render(true);
 	case TextMode::HRI:
 		switch (type()) {

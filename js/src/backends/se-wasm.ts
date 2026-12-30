@@ -3,6 +3,7 @@
 // duplicate cooldown, result level/source, candidate/track telemetry, normalized sharpness, se_bench_tier).
 // The layout is picked from se_abi_version() at startup; sizes are checked against se_sizeof_*.
 import type { BackendFactory, BackendInitOptions, BackendTelemetry, EngineBackend, FrameBufferView } from '../backend.js';
+import { decodeEngineText } from './raw-text.js';
 import type { EngineConfig, RawResult } from '../protocol.js';
 import type { StageName, Tier, V1Symbology } from '../types.js';
 
@@ -282,8 +283,12 @@ export class SeWasmBackend implements EngineBackend {
       const sym = (Object.keys(this.L.symId) as V1Symbology[]).find((k) => this.L.symId[k] === symId);
       if (!sym || !this.cfg.symbologies.includes(sym)) continue;
       const len = Math.min(Math.max(0, d.getInt32(b + L.textLen, true)), L.size - L.text);
-      const bytes = heap.slice(b + L.text, b + L.text + len);
-      const text = td.decode(bytes);
+      let bytes = heap.slice(b + L.text, b + L.text + len);
+      const text = decodeEngineText(bytes);
+      if (bytes[0] === 0xff) {
+        bytes = new TextEncoder().encode(text); // `bytes` stays the UTF-8 of `text`
+        if (bytes.length < (this.cfg.minLength[sym] ?? 1)) continue; // the engine counted the raw block headers too
+      }
       // ABI 1 fallback: the engine has no QR min length, so apply both minimums here. ABI 2 filters in the engine.
       if (!this.engineConfirms && text.length < (this.cfg.minLength[sym] ?? 1)) continue;
       const quad: number[] = [];

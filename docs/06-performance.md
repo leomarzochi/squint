@@ -26,7 +26,8 @@ Time-to-first-read in normal light: ≤ 400 ms p50, ≤ 800 ms p95 (measured fro
 - `Scheduler::begin(deadlineMs)`. `timeLeft()` uses `emscripten_get_now()`.
 - The work items are `(track|candidate, cascadeLevel)`. They sit in a priority queue: tracks first, then candidates by score, and lower levels first.
 - Every cascade step is atomic and short (≤ 3 ms). The scheduler checks the deadline between steps. Items left over are stored on the track/candidate and resume next frame.
-- Adaptive: when the processed fps drops below 12 for 2 s, shrink the max cascade level and N candidates. Grow them back when the fps is above 20.
+- Adaptive: when the mean engine time per frame stays above 1/12 s for 2 s, shrink the max cascade level and N candidates. Grow them back when it is below 1/20 s. The frame rate itself is not used, because the JS side idles at 8 fps on purpose.
+- The budget is a ceiling for frames with an undecoded candidate: 100 ms on tier-low, 60 ms on mid, 33 ms on high. Blurry or repeatedly failing frames get 40% of it.
 - In `simd-mt`, the top-K ROIs are dispatched to the pthread pool. The main worker thread does localization for the next frame meanwhile (pipelining, one frame of latency at most).
 
 ## Memory
@@ -49,11 +50,11 @@ post:    wasm-opt -O3 --enable-simd [--enable-threads]
 ## Size budget
 | Artifact | gz target |
 |---|---|
-| engine-simd-st.wasm (incl. zxing decoders + model) | ≤ 450 KB |
-| engine-simd-mt.wasm | ≤ 470 KB |
+| engine-simd-st.wasm (incl. zxing decoders + model) | ≤ 280 KB (265 KB measured) |
+| engine-simd-mt.wasm | ≤ 280 KB (271 KB measured) |
 | JS wrapper + worker | ≤ 35 KB |
 
-Measured in CI. The build fails if any engine wasm is over 470 KB gz or the JS wrapper is over 35 KB gz.
+Measured in CI. The build fails if any engine wasm is over 280 KB gz or the JS wrapper is over 35 KB gz.
 
 ## Profiling
 - Native: `perf` / Instruments on the native build with the same code paths.

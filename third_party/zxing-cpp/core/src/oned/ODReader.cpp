@@ -9,8 +9,9 @@
 
 #include "BinaryBitmap.h"
 #include "ReaderOptions.h"
-#include "ODCodabarReader.h"
 #include "ODCode128Reader.h"
+#ifndef SE_ONLY_CODE128 // [web-scan-engine patch S-1]
+#include "ODCodabarReader.h"
 #include "ODCode39Reader.h"
 #include "ODCode93Reader.h"
 #include "ODDataBarExpandedReader.h"
@@ -20,6 +21,7 @@
 #include "ODITFReader.h"
 #include "ODMultiUPCEANReader.h"
 #include "ODTelepenReader.h"
+#endif
 #include "BarcodeData.h"
 
 #include <algorithm>
@@ -38,6 +40,7 @@ Reader::Reader(const ReaderOptions& opts) : ZXing::Reader(opts)
 
 	_readers.reserve(8);
 
+#ifndef SE_ONLY_CODE128 // [web-scan-engine patch S-1]
 	if (opts.hasAnyFormat(EANUPC))
 		_readers.emplace_back(new MultiUPCEANReader(opts));
 
@@ -45,8 +48,10 @@ Reader::Reader(const ReaderOptions& opts) : ZXing::Reader(opts)
 		_readers.emplace_back(new Code39Reader(opts));
 	if (opts.hasAnyFormat(Code93))
 		_readers.emplace_back(new Code93Reader(opts));
+#endif
 	if (opts.hasAnyFormat(Code128))
 		_readers.emplace_back(new Code128Reader(opts));
+#ifndef SE_ONLY_CODE128
 	if (opts.hasAnyFormat(ITF))
 		_readers.emplace_back(new ITFReader(opts));
 	if (opts.hasAnyFormat(Telepen))
@@ -61,6 +66,7 @@ Reader::Reader(const ReaderOptions& opts) : ZXing::Reader(opts)
 		_readers.emplace_back(new DataBarLimitedReader(opts));
 	if (opts.hasAnyFormat(DXFilmEdge))
 		_readers.emplace_back(new DXFilmEdgeReader(opts));
+#endif
 }
 
 Reader::~Reader() = default;

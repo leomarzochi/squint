@@ -33,6 +33,9 @@ class Engine {
     (void)budgetMs;
     decode(y, w, h, out);
   }
+  // Suite runs: called (untimed) before each image and each --repeat pass, so no temporal state carries over from
+  // an unrelated image. Default: nothing to do (stateless still engines). Never called by the soak.
+  virtual void reset() {}
   // Soak: remove every wall-clock dependence (budget caps) so a run is reproducible. Default: nothing to do.
   virtual void setDeterministic() {}
 };

@@ -1,5 +1,7 @@
 #include "sched/scheduler.h"
 
+#include <algorithm>
+
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #else
@@ -54,8 +56,9 @@ bool Scheduler::shapeBudget(float sharp01) {
   }
   ++cappedRun_;
   if (policy_.fullEvery > 0 && cappedRun_ % policy_.fullEvery == 0) return false;  // a deep frame now and then
-  if (start_ + policy_.capMs >= deadline_) return false;
-  capBudget(policy_.capMs);
+  const double cap = std::max(policy_.capMs, policy_.capShare * (deadline_ - start_));
+  if (start_ + cap >= deadline_) return false;
+  capBudget(cap);
   capped_ = true;
   return true;
 }
@@ -137,7 +140,7 @@ void Adaptive::reset(const TierConfig& base) {
   steps_ = 0;
   lastTs_ = lowSince_ = highSince_ = -1;
   fps_ = 0;
-  emaInterval_ = 0;
+  emaBusy_ = 0;
 }
 
 void Adaptive::setBase(const TierConfig& base) {
@@ -148,14 +151,15 @@ void Adaptive::setBase(const TierConfig& base) {
   n_ = base.nCandidates - steps_ < 1 ? 1 : base.nCandidates - steps_;
 }
 
-void Adaptive::onFrame(double tsMs) {
+void Adaptive::onFrame(double tsMs, double busyMs) {
   if (lastTs_ >= 0) {
     const double dt = tsMs - lastTs_;
     if (dt > 0 && dt < 2000) {
-      emaInterval_ = emaInterval_ <= 0 ? static_cast<float>(dt) : 0.8f * emaInterval_ + 0.2f * static_cast<float>(dt);
-      fps_ = 1000.f / emaInterval_;
+      const float busy = std::max(0.1f, static_cast<float>(busyMs));
+      emaBusy_ = emaBusy_ <= 0 ? busy : 0.8f * emaBusy_ + 0.2f * busy;
+      fps_ = 1000.f / emaBusy_;
     } else if (dt >= 2000) {  // pause/resume: start measuring again
-      emaInterval_ = 0;
+      emaBusy_ = 0;
       fps_ = 0;
       lowSince_ = highSince_ = -1;
     }

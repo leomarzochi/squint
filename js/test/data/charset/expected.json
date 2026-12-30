@@ -1,0 +1,16 @@
+{
+ "ascii": "Hello squint 123",
+ "big5": "繁體中文測試",
+ "cp1251": "Привет мир",
+ "euckr": "한국어 테스트",
+ "gb18030": "中文测试 gb18030",
+ "iso8859-7": "Γειά σου",
+ "kanji": "日本語テキスト",
+ "latin1": "café ñandú señor",
+ "mixed-noeci": "日本語 café ñ",
+ "mixed": "日本語héllo ✓ Привет",
+ "sjis-eci-ascii": "plain ascii",
+ "sjis-eci": "日本語テキスト",
+ "utf8-eci": "héllo ✓ 日本語",
+ "utf8-noeci": "héllo ✓ 日本語"
+}

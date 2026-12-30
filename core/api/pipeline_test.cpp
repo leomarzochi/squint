@@ -474,3 +474,29 @@ TEST_CASE("live: full-res Code 128 fallback runs after level 0, before main-cand
   CHECK(T->cascade_steps <= 8);  // old order: every main-candidate step first (> 15)
   se_destroy(e);
 }
+
+// Blurred frames whose noise keeps the frame sharpness above the deblur gate / whose contrast is normal. Live skipped
+// the QR deblur and the Code 128 stretch / CLAHE crops on them, still read both (status/RLive.md). No deadline.
+TEST_CASE("live: QR deblur on a clear motion PSF, Code 128 contrast crops on a long level-0 partial") {
+  const struct { const char* file; const char* text; } cases[] = {{"qr_live_motion_12px.pgm", "https://pndor.com/PnVdJcMTQqc3Tn1NagEsoO9vsrmEsh"},
+                                                                 {"c128_live_motion_5px_crop.pgm", "6ttwJuJa"}};
+  for (const auto& c : cases) {
+    CAPTURE(c.file);
+    se::testh::Frame f;
+    REQUIRE(se::testh::readPGM((std::string(SE_TEST_DATA_DIR) + "/api/" + c.file).c_str(), &f));
+    se_engine* e = makeEngine(f.w, f.h);
+    REQUIRE(e);
+    se::BudgetPolicy bp = e->sched.policy();
+    bp.capMs = 0;  // no blurry-frame cap: independent of machine speed
+    e->sched.setPolicy(bp);
+    int n = 0;
+    for (int k = 0; k < 2 && n == 0; ++k) {
+      REQUIRE(upload(e, f.px.data(), f.w, f.h));
+      n = se_process_frame(e, f.w, f.h, 1000.0 + 33.0 * k, 1e9);
+    }
+    REQUIRE(n == 1);
+    const se_result* r = se_results(e, &n);
+    CHECK(std::string(r[0].text, r[0].text_len) == c.text);
+    se_destroy(e);
+  }
+}

@@ -358,11 +358,12 @@ int main(int argc, char** argv) {
         continue;
       }
       // --repeat N: decode N times, keep the fastest wall time (robust to preemption on a loaded host);
-      // results and stages come from the last run (engines are stateless for still images).
+      // results and stages come from the last run. reset() (untimed) drops live state of the previous image / pass.
       double best = 1e300;
       for (int r = 0; r < repeat; ++r) {
         out.detections.clear();
         out.stages.clear();
+        eng->reset();
         auto a = std::chrono::steady_clock::now();
         eng->decode(px, w, h, out);
         // --live-twice: the same still again as the next frame of the same track (live 2-frame confirmation);

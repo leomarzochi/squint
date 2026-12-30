@@ -96,8 +96,8 @@ The core-count rule applies only when the bench is not fast (bench ≥ 20 ms). W
 
 | Tier | Condition (bench ms / cores) | Resolution | ML | Max cascade | Budget/frame |
 |---|---|---|---|---|---|
-| low | > 45 ms, or ≤ 4 cores with a bench of 20 ms or more | 1280x720 | on (it is cheap) | level 4 | 30 ms |
-| mid | 20–45 ms | 1280x720 | on | level 6 | 33 ms |
+| low | > 45 ms, or ≤ 4 cores with a bench of 20 ms or more | 1280x720 | on (it is cheap) | level 4 | 100 ms |
+| mid | 20–45 ms | 1280x720 | on | level 6 | 60 ms |
 | high | < 20 ms | 1920x1080 | on | full | 33 ms |
 
 `tier` can be forced via config. The result is cached in `localStorage` together with the UA.

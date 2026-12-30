@@ -13,3 +13,8 @@ Notes
 - Expected next entry: **RS decoding with an erasure list** (Forney with known erasure positions)
   plus bit-matrix-with-confidence entry points (docs/01 ADR-2, roadmap P4.3), added by agent E.
 - SIMDe v0.8.2 (`third_party/simde`) is an unmodified amalgamated header.
+
+| # | Library | File(s) | Change | Reason | Upstream status | Owner |
+|---|---|---|---|---|---|---|
+| S-1 | zxing-cpp v3.2.0 | `core/src/oned/ODReader.cpp` | The `Reader` constructor builds only `Code128Reader` when `SE_ONLY_CODE128` is defined (root `CMakeLists.txt` defines it for target `ZXing`); the other 1D reader includes and `emplace_back`s sit inside `#ifndef SE_ONLY_CODE128`. | v1 asks zxing for Code 128 only, but `ODReader` references every 1D reader so all get linked (~25 KB gz). Supersedes the old `-Os` workaround for those files. | not submitted | size diet |
+| S-2 | zxing-cpp v3.2.0 | `core/src/Content.cpp`, `core/src/Content.h` | With `ZXING_ENABLE_UNICODE=OFF` (WASM build only), `Content::text(Plain)` / `utf8()` return `renderOrRaw()`: the normal text when `render()` works, else `0xFF` + blocks `[eci u16 LE][len u16 LE][bytes]` (blocks zxing can still convert are ECI 26 UTF-8, the rest raw in their ECI). Native builds keep the tables and never take this path. | Dropping libzueci's tables saves ~100 KB gz, but upstream then returns empty text for every non-ASCII/UTF-8/Latin-1 block (even ASCII tagged Shift_JIS). The JS worker decodes the raw blocks with `TextDecoder` (`js/src/backends/raw-text.ts`). | not submitted | size diet |
