@@ -174,6 +174,7 @@ int Tracker::create(const Candidate& c, bool fromMl) {
   t.resumePos = 0;
   t.resumeSeq = 0;
   t.c128Partial = 0;
+  t.qrFirst = false;
   t.decodedSym = Symbology::None;
   t.decodedHash = 0;
   t.emitted = false;

@@ -31,3 +31,9 @@ rest as usual with `minSlack` kept (`qr::g_logoErasure`, A/B hook; ~0.1-0.3 ms p
 `findFinderNear` has a third, last-resort pass that accepts one open-ended outer dark ring (label cut at the
 finder, no quiet zone). `groupHits` keeps a triple whose two timing-pattern dimensions disagree when one of
 them equals the geometric dimension (glare streak over one timing row), at half the score.
+
+Wrinkled codes: before the mesh, `fitFinder` hill-climbs a separate affine per finder (a crease bends one corner
+only), and mesh nodes within 4 modules of a finder centre stay pinned to that fit. For modules >= 5 px
+(`kMeshFirstPx`) the mesh runs before the re-sample variants; `planarVariants` always runs after it, so flat
+blurred codes keep their retries. The pipeline (`findQr`, localize phase 6) also runs the finder on the whole
+half-size frame in live mode when level 0 gave no finder-backed QR and nothing read. Frames where nothing reads pay for it.

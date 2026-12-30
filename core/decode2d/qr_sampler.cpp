@@ -204,7 +204,7 @@ struct MeshCfg {
   float kw, kb;  // known-module and border weights
   int search;    // coarse search half-width (steps), then a 3x3 fine step
 };
-constexpr MeshCfg kMeshVar[] = {{0.5f, 0.5f, 2}, {0.7f, 0.5f, 2}, {0.5f, 0.5f, 3}, {0.5f, 0.25f, 2}};
+constexpr MeshCfg kMeshVar[] = {{0.2f, 0.1f, 2}, {0.5f, 0.25f, 2}, {0.5f, 0.5f, 3}, {0.5f, 0.25f, 2}};
 constexpr int kMeshVariants = sizeof(kMeshVar) / sizeof(kMeshVar[0]);
 
 struct Mesh {
@@ -340,11 +340,66 @@ float meshScore(const ImageView& img, const Mesh& M, int dim, const int8_t* know
   return score;
 }
 
+// Local affine map of one finder pattern: pixel = c + a * (u - uc) + b * (v - vc).
+struct FinderFit {
+  float p[6];  // cx, cy, ax, ay, bx, by
+};
+
+// Light minus dark mean over the finder + separator (4 samples per module).
+float finderScore(const ImageView& img, const float* p, float pol) {
+  float sl = 0, sd = 0;
+  int nl = 0, nd = 0;
+  for (int r = -4; r <= 4; ++r)
+    for (int c = -4; c <= 4; ++c) {
+      const int ring = std::max(std::abs(r), std::abs(c));
+      const bool dark = ring == 3 || ring <= 1;
+      float v = 0;
+      for (int q = 0; q < 4; ++q) {
+        const float u = c + (q & 1 ? 0.25f : -0.25f), w = r + (q & 2 ? 0.25f : -0.25f);
+        v += qr::sampleBilinear(img, p[0] + p[2] * u + p[4] * w, p[1] + p[3] * u + p[5] * w);
+      }
+      if (dark) sd += v, nd += 4;
+      else sl += v, nl += 4;
+    }
+  return pol * (sl / nl - sd / nd);
+}
+
+// Hill climb of the finder's position, size and shear from the homography. The pattern is known, so this holds
+// where a crease next to the finder makes the free mesh nodes slip (real wrinkled label, 14 modules wrong -> read).
+void fitFinder(const ImageView& img, const Homography& H, float uc, float vc, float pol, FinderFit* f) {
+  double x, y, xu, yu, xv, yv;
+  H.map(uc, vc, &x, &y);
+  H.map(uc + 1, vc, &xu, &yu);
+  H.map(uc, vc + 1, &xv, &yv);
+  float* p = f->p;
+  const float init[6] = {float(x), float(y), float(xu - x), float(yu - y), float(xv - x), float(yv - y)};
+  std::copy(init, init + 6, p);
+  const float mod = 0.5f * (std::hypot(p[2], p[3]) + std::hypot(p[4], p[5]));
+  float best = finderScore(img, p, pol);
+  for (float step = 0.3f * mod; step > 0.05f * mod; step *= 0.5f)
+    for (int it = 0; it < 4; ++it) {
+      bool moved = false;
+      for (int k = 0; k < 6; ++k)
+        for (float d : {step, -step}) {
+          const float old = p[k];
+          p[k] += k < 2 ? d : d * (1.0f / 3.5f);
+          const float s = finderScore(img, p, pol);
+          if (s > best) {
+            best = s;
+            moved = true;
+            break;
+          }
+          p[k] = old;
+        }
+      if (!moved) break;
+    }
+}
+
 // One sweep over all nodes, in order of distance to the anchors. x0/y0: homography positions.
 // predict (first sweep): each node first moves by the mean displacement of its fitted neighbours.
 bool refineMesh(const ImageView& img, Mesh& M, int dim, const int8_t* known, float pol, float gstd, const float* x0,
                 const float* y0, const float (*anchor)[2], int nAnchor, float range, bool predict, const MeshCfg& cfg,
-                const QrSampleParams& p) {
+                const QrSampleParams& p, const bool* pinned) {
   const int nn = M.nn, nNodes = nn * nn;
   int order[kMeshMaxNodes * kMeshMaxNodes];
   float dist[kMeshMaxNodes * kMeshMaxNodes];
@@ -357,9 +412,11 @@ bool refineMesh(const ImageView& img, Mesh& M, int dim, const int8_t* known, flo
   }
   std::sort(order, order + nNodes, [&](int a, int b) { return dist[a] < dist[b] || (dist[a] == dist[b] && a < b); });
   bool done[kMeshMaxNodes * kMeshMaxNodes] = {};
+  std::copy(pinned, pinned + nNodes, done);
   constexpr float kSmooth = 0.05f;  // per module^2 of move from the start position
   for (int t = 0; t < nNodes; ++t) {
     const int k = order[t], i = k % nn, j = k / nn;
+    if (pinned[k]) continue;
     if (p.timeUp && (t & 7) == 0 && p.timeUp(p.timeUpCtx)) return false;
     if (predict) {
       float dx = 0, dy = 0;
@@ -439,14 +496,28 @@ bool fitMesh(const ImageView& img, Mesh& M, int dim, int version, const Homograp
   // polarity from the known modules over the whole symbol (gridness and border terms cancel)
   const float pol = meshScore(img, M, dim, known, 0, nn - 1, 0, nn - 1, 1.0f, gstd, cfg) >=
                             meshScore(img, M, dim, known, 0, nn - 1, 0, nn - 1, -1.0f, gstd, cfg) ? 1.0f : -1.0f;
-  if (!refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.6f, true, cfg, p)) return false;
+  // nodes on a finder follow that finder's own fit and stay there
+  bool pinned[kMeshMaxNodes * kMeshMaxNodes] = {};
+  for (int q = 0; q < 3; ++q) {
+      if (p.timeUp && p.timeUp(p.timeUpCtx)) return false;
+    FinderFit ff;
+      fitFinder(img, H, anchor[q][0], anchor[q][1], pol, &ff);
+      for (int k = 0; k < nn * nn; ++k) {
+        const float u = (k % nn) * M.s - anchor[q][0], v = (k / nn) * M.s - anchor[q][1];
+        if (std::max(std::fabs(u), std::fabs(v)) > 4.0f) continue;
+        M.x[k] = ff.p[0] + ff.p[2] * u + ff.p[4] * v;
+        M.y[k] = ff.p[1] + ff.p[3] * u + ff.p[5] * v;
+        pinned[k] = true;
+      }
+    }
+  if (!refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.6f, true, cfg, p, pinned)) return false;
   // planar code (or photometric damage): few nodes leave the homography, the mesh would resample the same grid
   const float mod = std::hypot(x0[1] - x0[0], y0[1] - y0[0]) / M.s, lim2 = 0.4f * 0.4f * mod * mod;
   int off = 0;
   for (int k = 0; k < nn * nn; ++k) off += (M.x[k] - x0[k]) * (M.x[k] - x0[k]) + (M.y[k] - y0[k]) * (M.y[k] - y0[k]) > lim2;
   if (qr::g_debug >= 2) std::printf("  mesh: %d/%d nodes > 0.4 module off H\n", off, nn * nn);
   if (off < nn) return false;
-  return refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.35f, false, cfg, p);
+  return refineMesh(img, M, dim, known, pol, gstd, x0, y0, anchor, nAnchor, 0.35f, false, cfg, p, pinned);
 }
 
 }  // namespace

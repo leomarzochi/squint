@@ -43,6 +43,7 @@ struct Track {
   int resumePos = 0;            // resumable cascade: next step position if cut off by the deadline
   uint32_t resumeSeq = 0;       // frame the resume position was stored on
   int c128Partial = 0;          // longest anchored Code 128 partial of the last raw attempt (symbols)
+  bool qrFirst = false;         // QR cut off by the deadline last frame: goes first now (every other frame at most)
   // decode memory (dedupe per track)
   Symbology decodedSym = Symbology::None;
   uint32_t decodedHash = 0;

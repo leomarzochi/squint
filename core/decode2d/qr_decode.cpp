@@ -295,6 +295,7 @@ Status decodeCodewords(int version, int ecLevel, bool mirrored, const uint8_t* r
 
 namespace {
 constexpr int kLogoMaxVersion = 10;
+constexpr float kMeshFirstPx = 5.0f;  // from this module size on, the mesh runs before the re-sample variants
 // Centre-logo erasures (S6): codes with a logo over the centre (ec level Q/H) lose ~1/3 of their codewords
 // there, above the hard RS capacity. Retry with every codeword touching a centred square of the
 // symbol erased (3 sizes, ~27-39 % of the side), the rest as usual (least confident first, minSlack kept).
@@ -478,17 +479,75 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
         ++meshV;
         return true;
       };
+      QrSampleParams sp;
+      sp.effort = opt.effort;
+      sp.glareMask = glareMask;
+      sp.autoGlare = opt.autoGlare;
+      sp.timeUp = opt.timeUp;
+      sp.timeUpCtx = opt.timeUpCtx;
+      // planar re-tries of a grid whose format decoded; true = stop (res is a read, or out of budget)
+      auto planarVariants = [&](const FormatResult& fr, bool mir, int alignFound) {
+        int used = 0;
+        // re-sample variants: sharper footprint (small modules), module-grid deblur (defocus)
+        static constexpr float kVar[3][2] = {{0.3f, 0.0f}, {0.4f, 0.8f}, {0.35f, 1.6f}};
+        // (variants first: they hit ~3x more often than the anchor search and cost 3 samplings)
+        for (const auto& var : kVar) {
+          if (timeUp(opt)) { res.status = Status::OutOfBudget; return true; }
+          QrSampleParams sv = sp;
+          sv.footprint = var[0];
+          sv.sharpen = var[1];
+          QrGrid g2;
+          QSTAT(qr::g_stats.samples[2]);
+          if (!sampleQrGrid(frame, f, v, sv, S.sample, S.sampleBytes, &g2)) continue;
+          GridView gg{g2.soft, g2.erased, g2.dim, mir};
+          FormatResult f2 = decodeFormat(gg);
+          if (!f2.ok) f2 = fr;  // format already known from the first sampling
+          extractCodewords(gg, v, f2.mask, S, nullptr, 0);
+          QSTAT(qr::g_stats.rs[2]);
+          if (qr::decodeCodewords(v, f2.ec, mir, S.raw, S.conf, S.erased, opt, &res, &used) == Status::Ok) {
+            QSTAT(qr::g_stats.hits[2]);
+            QSTAT(qr::g_stats.varHits[&var - kVar]);
+            quadFromGrid(g2, mir, &res.quad);
+            return true;
+          }
+        }
+        // BR anchor search for codes without a usable alignment pattern (v1, or not found).
+        // Ring r = 8r half-module shifts; rings 2-4 (72 of 80 samplings) hit ~1 in 5000 tries on
+        // the quick suite, so live mode (deadline hook set) stops after ring 1.
+        const int maxRing = opt.maxAnchorRing >= 0 ? opt.maxAnchorRing : (opt.timeUp ? 1 : 4);
+        if (alignFound == 0 && v <= 6) {
+          for (int ring = 1; ring <= maxRing && ring <= 4; ++ring)
+            for (int dj = -ring; dj <= ring; ++dj)
+              for (int di = -ring; di <= ring; ++di) {
+                if (std::max(std::abs(di), std::abs(dj)) != ring) continue;
+                if (timeUp(opt)) { res.status = Status::OutOfBudget; return true; }
+                QrSampleParams sb = sp;
+                sb.brShiftU = 0.5f * di;
+                sb.brShiftV = 0.5f * dj;
+                QrGrid g2;
+                QSTAT(qr::g_stats.samples[1]);
+                if (!sampleQrGrid(frame, f, v, sb, S.sample, S.sampleBytes, &g2)) continue;
+                GridView gg{g2.soft, g2.erased, g2.dim, mir};
+                extractCodewords(gg, v, fr.mask, S, nullptr, 0);
+                QSTAT(qr::g_stats.rs[1]);
+                if (qr::decodeCodewords(v, fr.ec, mir, S.raw, S.conf, S.erased, opt, &res, &used) == Status::Ok) {
+                  QSTAT(qr::g_stats.hits[1]);
+                  QSTAT(qr::g_stats.ringHits[ring]);
+                  quadFromGrid(g2, mir, &res.quad);
+                  return true;
+                }
+              }
+        }
+        return false;
+      };
+      FormatResult planarFmt;  // set while the mesh runs ahead of planarVariants
+      bool planarMir = false;
+      int planarAlign = -1;
       for (int pass = 0; pass < 2; ++pass) {  // pass 1: re-sample with the decoded version info
         if (timeUp(opt)) { res.status = Status::OutOfBudget; return res; }
         triedV[v] = true;
-        QrSampleParams sp;
-        sp.effort = opt.effort;
-        sp.glareMask = glareMask;
-        sp.autoGlare = opt.autoGlare;
         sp.mesh = meshV >= 0;
         sp.meshVariant = meshV < 0 ? 0 : meshV;
-        sp.timeUp = opt.timeUp;
-        sp.timeUpCtx = opt.timeUpCtx;
         QrGrid grid;
         QSTAT(qr::g_stats.samples[0]);
         if (!sampleQrGrid(frame, f, v, sp, S.sample, S.sampleBytes, &grid)) { if (qr::g_debug) std::printf("  rot%d v%d: sample failed\n", r, v); break; }
@@ -556,61 +615,20 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
           quadFromGrid(grid, mir, &res.quad);
           return res;
         }
-        if (opt.effort >= 1 && meshV < 0) {
-          // re-sample variants: sharper footprint (small modules), module-grid deblur (defocus)
-          static constexpr float kVar[3][2] = {{0.3f, 0.0f}, {0.4f, 0.8f}, {0.35f, 1.6f}};
-          // (variants first: they hit ~3x more often than the anchor search and cost 3 samplings)
-          for (const auto& var : kVar) {
-            if (timeUp(opt)) { res.status = Status::OutOfBudget; return res; }
-            QrSampleParams sv = sp;
-            sv.footprint = var[0];
-            sv.sharpen = var[1];
-            QrGrid g2;
-            QSTAT(qr::g_stats.samples[2]);
-            if (!sampleQrGrid(frame, f, v, sv, S.sample, S.sampleBytes, &g2)) continue;
-            GridView gg{g2.soft, g2.erased, g2.dim, mir};
-            FormatResult f2 = decodeFormat(gg);
-            if (!f2.ok) f2 = fr;  // format already known from the first sampling
-            extractCodewords(gg, v, f2.mask, S, nullptr, 0);
-            QSTAT(qr::g_stats.rs[2]);
-            if (qr::decodeCodewords(v, f2.ec, mir, S.raw, S.conf, S.erased, opt, &res, &used) == Status::Ok) {
-              QSTAT(qr::g_stats.hits[2]);
-              QSTAT(qr::g_stats.varHits[&var - kVar]);
-              quadFromGrid(g2, mir, &res.quad);
-              return res;
-            }
-          }
-          // BR anchor search for codes without a usable alignment pattern (v1, or not found).
-          // Ring r = 8r half-module shifts; rings 2-4 (72 of 80 samplings) hit ~1 in 5000 tries on
-          // the quick suite, so live mode (deadline hook set) stops after ring 1.
-          const int maxRing = opt.maxAnchorRing >= 0 ? opt.maxAnchorRing : (opt.timeUp ? 1 : 4);
-          if (grid.alignFound == 0 && v <= 6) {
-            for (int ring = 1; ring <= maxRing && ring <= 4; ++ring)
-              for (int dj = -ring; dj <= ring; ++dj)
-                for (int di = -ring; di <= ring; ++di) {
-                  if (std::max(std::abs(di), std::abs(dj)) != ring) continue;
-                  if (timeUp(opt)) { res.status = Status::OutOfBudget; return res; }
-                  QrSampleParams sb = sp;
-                  sb.brShiftU = 0.5f * di;
-                  sb.brShiftV = 0.5f * dj;
-                  QrGrid g2;
-                  QSTAT(qr::g_stats.samples[1]);
-                  if (!sampleQrGrid(frame, f, v, sb, S.sample, S.sampleBytes, &g2)) continue;
-                  GridView gg{g2.soft, g2.erased, g2.dim, mir};
-                  extractCodewords(gg, v, fr.mask, S, nullptr, 0);
-                  QSTAT(qr::g_stats.rs[1]);
-                  if (qr::decodeCodewords(v, fr.ec, mir, S.raw, S.conf, S.erased, opt, &res, &used) == Status::Ok) {
-                    QSTAT(qr::g_stats.hits[1]);
-                    QSTAT(qr::g_stats.ringHits[ring]);
-                    quadFromGrid(g2, mir, &res.quad);
-                    return res;
-                  }
-                }
-          }
+        // big modules: a bent grid is likelier than blur, so the mesh goes first
+        if (canMesh && meshV < 0 && f.module >= kMeshFirstPx && nextMesh()) {
+          planarFmt = fr;
+          planarMir = mir;
+          planarAlign = grid.alignFound;
+          --pass;
+          continue;
         }
+        if (opt.effort >= 1 && meshV < 0 && planarVariants(fr, mir, grid.alignFound)) return res;
         if (nextMesh()) { --pass; continue; }
         break;
       }
+      sp.mesh = false;
+      if (planarAlign >= 0 && planarVariants(planarFmt, planarMir, planarAlign)) return res;
     }
   }
   if (res.status == Status::Ok) res.status = Status::NotFound;

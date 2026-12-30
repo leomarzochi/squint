@@ -1,6 +1,6 @@
 # Session handoff (read this first in a new session)
 
-Last updated: 2026-12-29 (worn Code 128 round; newest facts are under "Audit 2026-12-29" and "Worn Code 128"). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
+Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 128" and "Wrinkled QR"). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
 
 ## Where things stand
 - **Repo:** github.com/leomarzochi/squint (private), branch main, code state = 6235bdb (CI green on it: native, wasm, js, first run). Release 0.3.0 (code ead5a3e) plus: squint rename (names/comments only), version strings 0.3.0 (`se_version()`, `WORKER_VERSION`, 32976ec), `test_api` live reads de-flaked (150 ms budget, 8 frames, 500 ms post-cooldown read), `test_pipeline` 5 ms budget now best of 3 attempts (gates: second-worst cpu <= 6.5, worst <= 8.5, wall median <= 5.5, p90 <= 6.5; one frame in ~40 really overruns to ~7.4 ms in a non-interruptible decode step). CI has three jobs (native with clang, wasm, js). The wasm job prints a harmless emsdk cache 400 warning.
@@ -37,7 +37,16 @@ Last updated: 2026-12-29 (worn Code 128 round; newest facts are under "Audit 202
 - Suites: still 1676 -> 1699, live 1582 -> 1605, zxing 155 / 143 same. No bucket lost reads. 0 false. ctest native 13/13, WASM 14/14, 0 warnings. 50k soaks 640x360 both seeds: 0 false.
 - gz: simd-st 273,683 / scalar 258,926 / mt 279,987 (budget 286,720).
 - Not checked: p95 gate (Mac loaded, all buckets up incl. clean; rerun quiet), 720p soak, scripts/ci.sh in full. js: 114 tests, typecheck, build, size budgets OK.
-- Next: heavily wrinkled QR clip (never reads live; in progress in another worktree), QR on foil (9-10 of 24 starts never read).
+- Next: QR on foil (8 of 24 starts never read).
+
+## Wrinkled QR (2026-12-30)
+- `fitFinder` (own affine per finder), pinned mesh nodes, mesh before planar retries at >= 5 px modules, whole half-size frame finder search (phase 6, live only), `qrFirst` tracks go first after a deadline cut.
+- Live first read, 33 ms budget, this Mac, median / max: new wrinkled clip 308 / 1760 ms (was 25 of 25 starts never), wrinkled 1 14 / 407, worn C128 806 / 3806, pen 105 / 959, clean 11 / 213, foil QR 1211 / 2612 with 8 of 24 never. 0 wrong.
+- Suites vs bfd4f09: still 1699 -> 1701, live 1605 -> 1633, zxing 155 same / 143 -> 144. 0 false. Loss: blur-motion-12px 44 -> 43. ctest 13/13, WASM 14/14, js 114. 50k soaks 640x360 both seeds: 0 false.
+- gz: simd-st 275,057 / scalar 260,615 / mt 281,684.
+- **p95 gate broken, owner accepted:** negatives median 13 -> 24 ms, p95 46 -> 66; blur-motion-12px p95 54 -> 98; defocus-2 38 -> 50; small-1.2px 69 -> 87 (no frame limit).
+- Not checked: phone, WASM timing on clips, 720p soak, scripts/ci.sh in full.
+
 - **Going public (pending, repo PRIVATE):** old commits: author email -> GitHub no-reply (needs history rewrite + force push); drop owner's private photos from tree + history. zxing sample photos stay (owner OK). New commits already use the no-reply address.
 
 ## Open items (priority order)

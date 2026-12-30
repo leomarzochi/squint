@@ -649,6 +649,8 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       *r = runQr(x, it, x.frame, it.c, effort, glareFor(x), true, x.soft);
       if (r->status == Status::Ok) return true;
       if (r->status == Status::OutOfBudget) return false;
+      // whole-frame look-alike (no format information): effort 1 (5 ms) only every 3rd frame, from its 2nd on
+      if (it.fullQr && step == kQ0Raw && x.soft->version == 0 && (it.track < 0 || e->tracker.at(it.track).hits % 3 != 2)) it.nSteps = 1;
       DecodeResult fr;
       if (fuseQr(x, it, &fr)) {
         *r = fr;
@@ -954,6 +956,7 @@ void runQueue(Ctx& x, int levelLimit = 99) {
       const Item& it = e->items[q.item];
       if (it.track < 0 || it.decoded || it.cls != 1) continue;
       Track& t = e->tracker.at(it.track);
+      if (!it.fromMl && !it.first && (it.steps[q.pos] == kQ0Raw || it.steps[q.pos] == kQ1Effort1)) t.qrFirst = true;
       if (t.resumeSeq != x.seq || q.pos < t.resumePos) t.resumePos = q.pos;
       t.resumeSeq = x.seq;
     }
@@ -1060,10 +1063,38 @@ int localizeFallback(Ctx& x, CandSet* out, bool do1d, bool doQr) {
   return out->n;
 }
 
+// QR finder on `img` (a view of the frame or of the localizer image), merged into `out`.
+void findQr(Ctx& x, CandSet* out, const ImageView& img, float scale, float offX, float offY) {
+  se_engine* e = x.e;
+  const double kpx = img.w * static_cast<double>(img.h) / 1000.0;
+  if (e->sched.hasDeadline() && !e->sched.canAfford(e->cost.estimate(Stage::LocQr, kpx))) return;
+  ArenaScope sc(e->arena);
+  const size_t bytes = localizeQRScratchBytes(img.w, img.h);
+  uint8_t* scr = static_cast<uint8_t*>(e->arena.alloc(bytes));
+  if (!scr) return;
+  Candidate tmp[6];
+  const double t0 = schedNowMs();
+  const int n = localizeQR(img, scale, tmp, 6, scr, bytes);
+  e->cost.update(Stage::LocQr, schedNowMs() - t0, kpx);
+  for (int i = 0; i < n; ++i) {
+    Candidate c = tmp[i];
+    c.quad = geom::translate(c.quad, offX, offY);
+    bool dup = false;
+    for (int k = 0; k < out->n && !dup; ++k)
+      dup = out->c[k].kind == CandidateKind::Matrix2D && quadIoU(out->c[k].quad, c.quad) > 0.5f;
+    if (!dup) out->add(c, false);
+  }
+}
+
 // phase 0 = live (everything), 1 = still pass A (classic localizers on the whole frame),
 // 2 = still pass B (ML + full-res QR finder on the ML ROIs, merged into the pass-A set),
-// 3 = fallback localizers (localizeFallback), 4 = only its full-res Code 128 part, 5 = only its QR part.
+// 3 = fallback localizers (localizeFallback), 4 = only its full-res Code 128 part, 5 = only its QR part,
+// 6 = QR finder on the whole localizer image.
 int localize(Ctx& x, CandSet* out, int phase) {
+  if (phase == 6) {
+    findQr(x, out, x.loc, x.locScale, 0, 0);
+    return out->n;
+  }
   if (phase >= 3) return localizeFallback(x, out, phase != 5, phase != 4);
   se_engine* e = x.e;
   Arena& A = e->arena;
@@ -1109,25 +1140,7 @@ int localize(Ctx& x, CandSet* out, int phase) {
   }
   // QR finder: full localizer image in still mode / without ML; else on the ML 2D ROIs (+2x margin)
   if (x.symMask & SE_SYM_QR) {
-    auto runQrFinder = [&](const ImageView& img, float scale, float offX, float offY) {
-      const double kpx = img.w * static_cast<double>(img.h) / 1000.0;
-      if (dl && !S.canAfford(e->cost.estimate(Stage::LocQr, kpx))) return;
-      ArenaScope sc(A);
-      const size_t bytes = localizeQRScratchBytes(img.w, img.h);
-      uint8_t* scr = static_cast<uint8_t*>(A.alloc(bytes));
-      if (!scr) return;
-      const double t0 = schedNowMs();
-      const int n = localizeQR(img, scale, tmp, 6, scr, bytes);
-      e->cost.update(Stage::LocQr, schedNowMs() - t0, kpx);
-      for (int i = 0; i < n; ++i) {
-        Candidate c = tmp[i];
-        c.quad = geom::translate(c.quad, offX, offY);
-        bool dup = false;
-        for (int k = 0; k < out->n && !dup; ++k)
-          dup = out->c[k].kind == CandidateKind::Matrix2D && quadIoU(out->c[k].quad, c.quad) > 0.5f;
-        if (!dup) out->add(c, false);
-      }
-    };
+    auto runQrFinder = [&](const ImageView& img, float scale, float offX, float offY) { findQr(x, out, img, scale, offX, offY); };
     if (phase == 1 || (phase == 0 && !mlOn)) {
       runQrFinder(x.loc, x.locScale, 0, 0);
     }
@@ -1380,7 +1393,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       if (ti >= 0) {
         const Track& t = e->tracker.at(ti);
         if (t.hits >= 2) bonus = 1;
-        if (t.c128Partial >= kNearReadSymbols) bonus = 4;  // almost read last frame: first in line now
+        if (t.qrFirst || t.c128Partial >= kNearReadSymbols) bonus = 4;  // almost read last frame: first in line now
       }
       rank[i] = rank[i] * (1.f + 0.5f * bonus);
     }
@@ -1415,6 +1428,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       if (want2d && !have2d && !is2d && taken == x.nCand - 1) continue;
       have2d |= is2d;
       int slot;
+      const bool takesOver = ti >= 0 && trackItem[ti] >= 0;  // keeps the full step list of the item it replaces
       if (ti >= 0 && trackItem[ti] >= 0) {
         slot = trackItem[ti];
         if (e->items[slot].decoded) continue;  // decoded this frame (IoU drop rule)
@@ -1433,13 +1447,21 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       it.cls = 1;
       if (ti >= 0 && it.c.moduleEstimatePx <= 0) it.c.moduleEstimatePx = e->tracker.at(ti).moduleEstimatePx;
       buildSteps(it);
+      it.fullQr = phase == 6 && !takesOver;
+      if (it.fullQr) it.nSteps = 2;  // raw + effort 1: the preprocessing steps on look-alikes tripled the p95 of empty frames
       int start = 0;
       if (ti >= 0) {
         const Track& t = e->tracker.at(ti);
         // almost read: the raw step on new pixels beats the deeper steps left over from the last frame
         if (t.c128Partial < kNearReadSymbols && t.resumeSeq + 1 == x.seq && t.resumePos > 0 && t.resumePos < it.nSteps) start = t.resumePos;
       }
-      pushItem(x, slot, start);
+      if (ti >= 0 && e->tracker.at(ti).qrFirst) {
+        e->tracker.at(ti).qrFirst = false;
+        it.first = true;
+        x.queue.push({0.f, static_cast<int16_t>(slot), static_cast<int16_t>(start)});
+      } else {
+        pushItem(x, slot, start);
+      }
       ++taken;
     }
     // undecoded live tracks the localizer missed this frame: predicted quad, lower priority
@@ -1491,11 +1513,23 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
   // only at full res; main-candidate levels 1+ used the whole budget, status/S4.md).
   auto fallback = [&](int phase) {
     if (x.stop || (S.hasDeadline() && S.expired())) return;
-    x.nCand = std::max(x.nCand, taken + 2);
+    x.nCand = phase == 6 ? taken + 1 : std::max(x.nCand, taken + 2);
     const int before = cs.n;
     localizeAndRank(phase);
     if (cs.n > before) x.flags |= SE_PIPE_FALLBACK_LOC;
   };
+  // Live: the QR finder otherwise only looks inside the ML boxes, and ML misses a wrinkled QR among barcodes in 5 of
+  // 6 frames. Without a finder-backed QR, run it on the whole frame (0.5 ms) once level 0 failed, or right away
+  // while the track of such a QR waits for its turn.
+  if (!still && (x.symMask & SE_SYM_QR)) {
+    bool have = false, waiting = false;
+    for (int i = 0; i < cs.n; ++i) have |= cs.c[i].kind == CandidateKind::Matrix2D && !cs.ml[i];
+    for (int k = 0; k < Tracker::kMaxTracks && x.useTracker; ++k) waiting |= e->tracker.at(k).alive && e->tracker.at(k).qrFirst;
+    if (!have) {
+      if (!waiting) runQueue(x, 0);
+      fallback(6);
+    }
+  }
   // Not with a finder-backed QR candidate in the frame: its level 1+ steps keep the budget (Bent clip at
   // 60 ms: f2fr 3 -> never with the early pass). Not with a decoded track (fast-path item): the code is
   // already localized (Good_code_128 after its read: +6 ms on frames the fast path misses)

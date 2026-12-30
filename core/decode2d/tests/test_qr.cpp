@@ -468,6 +468,48 @@ TEST_CASE("qr mesh: synthetic curvature reads at least as well with the mesh, no
   CHECK(ok[1] > ok[0]);
 }
 
+// A crease beside the top-right finder swallows paper there: the grid jumps by over a module next to a finder that is
+// itself flat. The mesh must hold on to the finder instead of smearing the jump over it (real wrinkled label).
+TEST_CASE("qr mesh: crease beside a finder") {
+  int ok = 0, total = 0;
+  for (int k = 0; k < 24; ++k) {
+    QrSymbol sym;
+    const std::string text = "{\"id\":\"1234567890" + std::to_string(k % 10) + "\",\"t\":\"lm\"}";
+    REQUIRE(encodeQR(text, 0, 2, -1, &sym));
+    const float m = 8.0f, lost = 0.8f + 0.1f * (k / 4), at = sym.dim - 8.5f;  // modules swallowed, crease column
+    const int W = 320, H = 300;
+    std::vector<uint8_t> y8(W * H);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        float s = 0;
+        for (int q = 0; q < 4; ++q) {
+          const float v = (y + 0.25f + 0.5f * (q >> 1) - 50) / m;
+          float u = (x + 0.25f + 0.5f * (q & 1) - 50) / m;
+          const float a = std::clamp(1.0f - v / sym.dim, 0.0f, 1.0f);  // deepest at the top edge, gone at the bottom
+          if (u > at - 0.5f * lost * a) u += lost * a;
+          const int c = static_cast<int>(std::floor(u)), r = static_cast<int>(std::floor(v));
+          s += r >= 0 && c >= 0 && r < sym.dim && c < sym.dim && sym.dark(r, c) ? 50.f : 200.f;
+        }
+        y8[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(s / 4);
+      }
+    const ImageView v{y8.data(), W, H, W};
+    Candidate c[8];
+    const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size());
+    QrOptions opt;
+    opt.effort = 1;
+    ++total;
+    for (int i = 0; i < n; ++i) {
+      const DecodeResult r = decodeQR(v, c[i], opt, nullptr, scratch().data(), scratch().size());
+      if (r.status != Status::Ok) continue;
+      CHECK(std::string(r.text, r.textLen) == text);
+      ++ok;
+      break;
+    }
+  }
+  MESSAGE("creased reads " << ok << "/" << total);
+  CHECK(ok >= 18);  // free finder nodes: 16
+}
+
 // ---- live QR speed-ups (agent Q, status/Q.md) ----
 namespace {
 bool neverUp(void*) { return false; }  // a live deadline that never fires
