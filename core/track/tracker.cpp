@@ -173,6 +173,7 @@ int Tracker::create(const Candidate& c, bool fromMl) {
   t.lastDecodedLevel = -1;
   t.resumePos = 0;
   t.resumeSeq = 0;
+  t.c128Partial = 0;
   t.decodedSym = Symbology::None;
   t.decodedHash = 0;
   t.emitted = false;

@@ -43,6 +43,7 @@ int localizeLinear(const ImageView& small, float scaleToFull, float noiseSigma, 
 
 namespace detail {
 extern int g_linearDebug;
+extern int g_linearBand;  // test-only A/B: 0 keeps sparse components whole
 extern int g_linearAxis;  // test-only A/B: 0 disables the sheared-code axis fit (agent W)  // test/debug only: print components and refinements
 // Per-8x8-cell structure tensor sums (Sobel). Exposed for SIMD/scalar parity tests.
 // cells: 3 * cw * ch int32 laid out as [sxx, sxy, syy] per cell, cw = ceil(w/8), ch = ceil(h/8).

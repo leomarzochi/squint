@@ -32,6 +32,9 @@ glare part of P4.4).
 - **Notch pruning (agent W):** a narrow element (< 1.5 modules) whose luminance never reaches its side of the local
   mid level (a speck or metallic sparkle inside a bar or space) is removed together with its two edges before the beam
   search. This works for either polarity.
+- **Full-height lines** (`detail::g_c128Wide`, on): when the thin lines fail at level 0 and the bars are at least 12 px
+  tall, 3 more lines (whole height, then each half) average along the bars. The lean of the bars is fitted from anchored
+  thin lines. These lines overlap the thin ones, so they never count as independent scanlines for a stop or a length.
 - **Cross-frame accumulation (agent W):** with `Code128Options::accum` (`Code128Accum`, caller-owned, one per live
   track), a call that reads nothing adds its anchored partial reads to the accumulator as per-frame best symbols per
   index from the start and from the stop, together with a length estimate. A read is accepted when every position has

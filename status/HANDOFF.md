@@ -1,6 +1,6 @@
 # Session handoff (read this first in a new session)
 
-Last updated: 2026-12-18 (after 6235bdb). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
+Last updated: 2026-12-29 (worn Code 128 round; newest facts are under "Audit 2026-12-29" and "Worn Code 128"). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
 
 ## Where things stand
 - **Repo:** github.com/leomarzochi/squint (private), branch main, code state = 6235bdb (CI green on it: native, wasm, js, first run). Release 0.3.0 (code ead5a3e) plus: squint rename (names/comments only), version strings 0.3.0 (`se_version()`, `WORKER_VERSION`, 32976ec), `test_api` live reads de-flaked (150 ms budget, 8 frames, 500 ms post-cooldown read), `test_pipeline` 5 ms budget now best of 3 attempts (gates: second-worst cpu <= 6.5, worst <= 8.5, wall median <= 5.5, p90 <= 6.5; one frame in ~40 really overruns to ~7.4 ms in a non-interruptible decode step). CI has three jobs (native with clang, wasm, js). The wasm job prints a harmless emsdk cache 400 warning.
@@ -25,11 +25,20 @@ Last updated: 2026-12-18 (after 6235bdb). Coordinator notes for resuming the Squ
 - Size: charset tables 102 KB gz, unused zxing 1D readers 25 KB, zxing detector ~75 KB, all `-Os` ~20 KB (not slower under node).
 - zxing detector NOT removable yet: zxing-samples live 142 -> 125, still 155 -> 132. ML stays (low-contrast C128 dies without it).
 - `--live-twice` bench leaks state between images: true live reads synth-quick 1529 (not 1419), zxing-samples 142 (not 78).
-- **Merged into local main as fa9b85c, NOT pushed:** P8.1 + P8.2 (size), P8.3 (bench reset), P8.7 part (live gates, status/RLive.md), P8.12 (idle bug + budgets).
+- **Merged into main as fa9b85c:** P8.1 + P8.2 (size), P8.3 (bench reset), P8.7 part (live gates, status/RLive.md), P8.12 (idle bug + budgets).
 - Combined numbers: gz simd-st 271,931 / scalar 256,961 / mt 277,898. Still 1676 + 155 (same). Live-twice 1529 -> 1582 and 142 -> 143. 0 false. ctest native 13/13, WASM 14/14 0 warnings, js 114, typecheck + build OK.
 - Slow-CPU simulation (old -> new, runs of 115): x2 75 -> 80, x4 68 -> 80, x8 49 -> 75. 50k soaks on the combined build (640x360, both seeds): 0 false.
 - Not checked: phone, 720p soak, scripts/ci.sh in full.
 - Next: P8.13 (start), P8.8 (failing frames), P8.4 (zxing detector).
+
+## Worn Code 128 (2026-12-29)
+- Decoder: 3 full-height lines along leaning bars (`g_c128Wide`). Not independent evidence: no stop/length bit (soak clip 2549 test caught it). Localizer: dense band (`g_linearBand`). Pipeline: tracks with >= 6 partial symbols go first (`kNearReadSymbols`).
+- Live first read, 33 ms budget, 24 starts, this Mac, median: worn 2454 -> ~1010 ms, pen-marked 205 -> ~110 ms, clean + lightly wrinkled QR same or faster. Owner says worn label reads well on phone.
+- Suites: still 1676 -> 1699, live 1582 -> 1605, zxing 155 / 143 same. No bucket lost reads. 0 false. ctest native 13/13, WASM 14/14, 0 warnings. 50k soaks 640x360 both seeds: 0 false.
+- gz: simd-st 273,683 / scalar 258,926 / mt 279,987 (budget 286,720).
+- Not checked: p95 gate (Mac loaded, all buckets up incl. clean; rerun quiet), 720p soak, scripts/ci.sh in full. js: 114 tests, typecheck, build, size budgets OK.
+- Next: heavily wrinkled QR clip (never reads live; in progress in another worktree), QR on foil (9-10 of 24 starts never read).
+- **Going public (pending, repo PRIVATE):** old commits: author email -> GitHub no-reply (needs history rewrite + force push); drop owner's private photos from tree + history. zxing sample photos stay (owner OK). New commits already use the no-reply address.
 
 ## Open items (priority order)
 1. **No open false reads.** 1280x720 20k soak at the default seed on HEAD ead5a3e: 0 false (wall 861 s, engine median 26.8 ms, p95 115.9 ms). 1920x1080 10k soak, default seed: 0 false (wall 605 s, engine median 34.6 ms, p95 166 ms, 95% bound 0.0003). Soak coverage is complete for 640x360, 1280x720, 1920x1080.

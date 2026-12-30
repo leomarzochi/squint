@@ -82,6 +82,7 @@ constexpr float kC5MaxMeasuredModule = 3.0f;  // L0 line-0 measurement (25th pct
 constexpr float kQ5MaxModuleStill = 2.0f;
 // Live gates (reads / cost: status/RLive.md)
 constexpr int kPrepMinAnchored = 4;        // L0 partial this long: a real 1D code, stretch / CLAHE worth a try at any contrast
+constexpr int kNearReadSymbols = 6;        // Code 128 partial of the last frame that puts its track first
 constexpr float kDeblurSharp = 0.45f;      // below: deblur always
 constexpr float kQ6MotionSharp = 0.7f;     // QR, up to here: noise hides the blur, deblur if the crop shows a clear motion PSF
 constexpr float kQ6MotionMinLen = 5.f;
@@ -572,6 +573,7 @@ bool runStep(Ctx& x, Item& it, int step, DecodeResult* r, int* source, uint32_t*
       it.c128LinesTried = info.linesTried;
       it.c128L1Worth = estimateLevel1Worth(info);
       it.c128Anchored = info.bestAnchored;
+      if (!x.still && it.track >= 0) x.e->tracker.at(it.track).c128Partial = info.bestAnchored;
       it.c128EdgeDensity = info.edgeDensity;
       it.c128Module = info.moduleMeasuredPx;
       // light-on-dark: edges seen but no start/stop anchor -> same L0 with the profile negated
@@ -1378,6 +1380,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       if (ti >= 0) {
         const Track& t = e->tracker.at(ti);
         if (t.hits >= 2) bonus = 1;
+        if (t.c128Partial >= kNearReadSymbols) bonus = 4;  // almost read last frame: first in line now
       }
       rank[i] = rank[i] * (1.f + 0.5f * bonus);
     }
@@ -1433,7 +1436,8 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       int start = 0;
       if (ti >= 0) {
         const Track& t = e->tracker.at(ti);
-        if (t.resumeSeq + 1 == x.seq && t.resumePos > 0 && t.resumePos < it.nSteps) start = t.resumePos;
+        // almost read: the raw step on new pixels beats the deeper steps left over from the last frame
+        if (t.c128Partial < kNearReadSymbols && t.resumeSeq + 1 == x.seq && t.resumePos > 0 && t.resumePos < it.nSteps) start = t.resumePos;
       }
       pushItem(x, slot, start);
       ++taken;

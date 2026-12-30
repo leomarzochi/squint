@@ -42,6 +42,7 @@ struct Track {
   int lastDecodedLevel = -1;    // docs/04 §7 level of that step
   int resumePos = 0;            // resumable cascade: next step position if cut off by the deadline
   uint32_t resumeSeq = 0;       // frame the resume position was stored on
+  int c128Partial = 0;          // longest anchored Code 128 partial of the last raw attempt (symbols)
   // decode memory (dedupe per track)
   Symbology decodedSym = Symbology::None;
   uint32_t decodedHash = 0;

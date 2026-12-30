@@ -27,6 +27,8 @@ namespace {
 constexpr int kMaxComps = 128;
 constexpr int kMaxRefine = 12;
 constexpr int kMaxRefineLarge = 16;
+constexpr int kBandMinBlocks = 24;    // components smaller than this keep their rect
+constexpr float kBandMaxFill = 0.4f;  // blocks / rect area below which a component is split
 constexpr float kPi = 3.14159265358979f;
 
 struct Comp {
@@ -103,6 +105,7 @@ namespace detail {
 
 int g_linearDebug = 0;
 int g_linearAxis = 1;
+int g_linearBand = 1;
 
 void cellTensorsScalar(const ImageView& img, int32_t* cells) {
   const int cw = (img.w + 7) / 8, ch = (img.h + 7) / 8;
@@ -597,35 +600,66 @@ static int localizeLinearImpl(const ImageView& small, float scaleToFull, float n
     }
     c.qEnd = qTop;
     if (c.count < P.minBlocks) continue;  // slot reused; labels stay set so the blocks are not re-seeded
-    // orientation from the summed tensor of the component
-    double sxx = 0, sxy = 0, syy = 0;
-    for (int qi = c.qStart; qi < c.qEnd; ++qi) {
-      const int bi = queue[qi];
-      const int bx = bi % bw, by = bi / bw;
-      const int32_t* c00 = cells + 3 * (by * cw + bx);
-      const int32_t* c10 = c00 + 3;
-      const int32_t* c01 = c00 + 3 * cw;
-      const int32_t* c11 = c01 + 3;
-      sxx += double(c00[0]) + c10[0] + c01[0] + c11[0];
-      sxy += double(c00[1]) + c10[1] + c01[1] + c11[1];
-      syy += double(c00[2]) + c10[2] + c01[2] + c11[2];
+    // rect from the summed tensor of the component's blocks
+    auto fitRect = [&]() {
+      double sxx = 0, sxy = 0, syy = 0;
+      for (int qi = c.qStart; qi < c.qEnd; ++qi) {
+        const int bi = queue[qi];
+        const int bx = bi % bw, by = bi / bw;
+        const int32_t* c00 = cells + 3 * (by * cw + bx);
+        const int32_t* c10 = c00 + 3;
+        const int32_t* c01 = c00 + 3 * cw;
+        const int32_t* c11 = c01 + 3;
+        sxx += double(c00[0]) + c10[0] + c01[0] + c11[0];
+        sxy += double(c00[1]) + c10[1] + c01[1] + c11[1];
+        syy += double(c00[2]) + c10[2] + c01[2] + c11[2];
+      }
+      c.sxx = sxx, c.sxy = sxy, c.syy = syy;
+      c.theta = 0.5f * float(std::atan2(2 * sxy, sxx - syy));
+      const float dx = std::cos(c.theta), dy = std::sin(c.theta);
+      c.cx = c.cy = 0;
+      c.ulo = c.vlo = 1e30f;
+      c.uhi = c.vhi = -1e30f;
+      for (int qi = c.qStart; qi < c.qEnd; ++qi) {
+        const int bi = queue[qi];
+        const float px = (bi % bw) * 8 + 7.5f, py = (bi / bw) * 8 + 7.5f;
+        const float u = px * dx + py * dy, v = -px * dy + py * dx;
+        c.ulo = u < c.ulo ? u : c.ulo;
+        c.uhi = u > c.uhi ? u : c.uhi;
+        c.vlo = v < c.vlo ? v : c.vlo;
+        c.vhi = v > c.vhi ? v : c.vhi;
+      }
+      c.ulo -= 6, c.uhi += 6, c.vlo -= 6, c.vhi += 6;
+    };
+    fitRect();
+    // A sparse rect is a code joined to parallel edges beside its bars (rotated text, bag folds): the scan
+    // lines would miss the code. Keep the densest band across the bars.
+    if (detail::g_linearBand && c.count >= kBandMinBlocks &&
+        float(c.count) * 64.f < kBandMaxFill * (c.uhi - c.ulo) * (c.vhi - c.vlo)) {
+      constexpr int kBins = 128;
+      const float dx = std::cos(c.theta), dy = std::sin(c.theta);
+      const float bin = std::fmax(8.f, (c.vhi - c.vlo) / kBins);
+      auto binOf = [&](int bi) {
+        const float v = -((bi % bw) * 8 + 7.5f) * dy + ((bi / bw) * 8 + 7.5f) * dx;
+        return std::clamp(int((v - c.vlo) / bin), 0, kBins - 1);
+      };
+      int hist[kBins] = {};
+      for (int qi = c.qStart; qi < c.qEnd; ++qi) ++hist[binOf(queue[qi])];
+      const int pk = int(std::max_element(hist, hist + kBins) - hist);
+      int lo = pk, hi = pk;
+      while (lo > 0 && 2 * hist[lo - 1] >= hist[pk]) --lo;
+      while (hi < kBins - 1 && 2 * hist[hi + 1] >= hist[pk]) ++hi;
+      int q = c.qStart;
+      c.cohSum = 0;
+      for (int qi = c.qStart; qi < c.qEnd; ++qi) {
+        const int k = binOf(queue[qi]);
+        if (k < lo || k > hi) continue;
+        queue[q++] = queue[qi];
+        c.cohSum += blocks[4 * size_t(queue[qi]) + 2];
+      }
+      c.qEnd = q, c.count = q - c.qStart;
+      fitRect();
     }
-    c.sxx = sxx, c.sxy = sxy, c.syy = syy;
-    c.theta = 0.5f * float(std::atan2(2 * sxy, sxx - syy));
-    const float dx = std::cos(c.theta), dy = std::sin(c.theta);
-    c.cx = c.cy = 0;
-    c.ulo = c.vlo = 1e30f;
-    c.uhi = c.vhi = -1e30f;
-    for (int qi = c.qStart; qi < c.qEnd; ++qi) {
-      const int bi = queue[qi];
-      const float px = (bi % bw) * 8 + 7.5f, py = (bi / bw) * 8 + 7.5f;
-      const float u = px * dx + py * dy, v = -px * dy + py * dx;
-      c.ulo = u < c.ulo ? u : c.ulo;
-      c.uhi = u > c.uhi ? u : c.uhi;
-      c.vlo = v < c.vlo ? v : c.vlo;
-      c.vhi = v > c.vhi ? v : c.vhi;
-    }
-    c.ulo -= 6, c.uhi += 6, c.vlo -= 6, c.vhi += 6;
     const float coh = c.cohSum / c.count;
     c.score = coh * (c.count >= 8 ? 1.f : 0.5f + c.count / 16.f);
     c.alive = true;

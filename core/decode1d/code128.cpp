@@ -602,6 +602,115 @@ SE_NOINLINE void sampleLine(const ImageView& f, const uint8_t* mask, const LineG
   }
 }
 
+// ---- bar-following lines (worn / scratched / creased labels) -----------------------------------
+// One scanline averages 5 rows, so every line meets another scratch. The mean of the whole bar height
+// cancels them, but on a creased or tilted label the bars lean by a different amount along the code.
+// The lean (px along the code per px along the bars) is fitted per knot: the slope whose sheared mean
+// derivative has the most energy, smoothed along the code by dynamic programming.
+constexpr int kWideLines = 3;      // whole height, then each half
+constexpr int kWideKnots = 32;
+constexpr int kWideRowsMax = 48;
+constexpr int kLeanProbe = 8;      // probe lines of the lean fit
+constexpr int kWideMinAnchored = 3;  // longest partial of the thin lines (symbols)
+constexpr int kLeanSteps = 15;     // slopes tried on each side of 0
+
+struct Lean {
+  float slope[kWideKnots];
+  float at(int i, int n) const {
+    const float k = float(i) * (kWideKnots - 1) / float(std::max(1, n - 1));
+    const int k0 = std::min(int(k), kWideKnots - 2);
+    return slope[k0] + (k - float(k0)) * (slope[k0 + 1] - slope[k0]);
+  }
+};
+
+// Mean over bar offsets [va, vb] (px from the line g) along the leaning bars.
+SE_NOINLINE void sampleWide(const ImageView& f, const uint8_t* mask, const LineGeom& g, const Lean& lean, float ux, float uy,
+                            float va, float vb, float* prof, uint8_t* m) {
+  const int rows = std::clamp(int(vb - va) + 1, 2, kWideRowsMax);
+  const float dv = (vb - va) / float(rows - 1);
+  const float xmax = f.w - 1.001f, ymax = f.h - 1.001f;
+  float last = 128.f;
+  for (int i = 0; i < g.n; ++i) {
+    const float sl = lean.at(i, g.n);
+    const float sx = g.bx + ux * sl, sy = g.by + uy * sl;
+    const float cx = g.ox + g.dx * i, cy = g.oy + g.dy * i;
+    float s = 0;
+    int cnt = 0, glare = 0;
+    for (int r = 0; r < rows; ++r) {
+      const float v = va + dv * r;
+      const float x = cx + sx * v, y = cy + sy * v;
+      if (!(x >= 0 && y >= 0 && x <= xmax && y <= ymax)) continue;
+      const int x0 = int(x), y0 = int(y);
+      const float fx = x - x0, fy = y - y0;
+      const uint8_t* r0 = f.data + ptrdiff_t(y0) * f.stride + x0;
+      const uint8_t* r1 = r0 + f.stride;
+      const float a = r0[0] + fx * (float(r0[1]) - r0[0]);
+      s += a + fy * (r1[0] + fx * (float(r1[1]) - r1[0]) - a);
+      ++cnt;
+      if (mask) glare += mask[ptrdiff_t(int(y + 0.5f)) * f.stride + int(x + 0.5f)] != 0;
+    }
+    if (cnt * 2 > rows) last = s / float(cnt);
+    prof[i] = last;
+    m[i] = cnt * 2 <= rows ? 1 : (glare * 2 > cnt ? 2 : 0);
+  }
+}
+
+// line: scratch of n floats + n bytes; buf: scratch of bufN floats.
+SE_NOINLINE void fitLean(const ImageView& f, const LineGeom& g, float h, float step, float module, float* line, uint8_t* m,
+                         float* buf, int bufN, Lean* out) {
+  const int dec = std::max(std::max(1, int(1.f / step)), (g.n * (kLeanProbe + 1) + bufN - 1) / bufN);
+  const int n = g.n / dec;
+  float vk[kLeanProbe];
+  for (int k = 0; k < kLeanProbe; ++k) {
+    vk[k] = h * (-0.4f + 0.8f * float(k) / (kLeanProbe - 1));
+    LineGeom gk = g;
+    gk.ox += g.bx * vk[k], gk.oy += g.by * vk[k];
+    sampleLine(f, nullptr, gk, 3, line, m);
+    float* d = buf + size_t(k) * n;
+    for (int i = 0; i < n; ++i) d[i] = line[std::min(g.n - 1, i * dec + dec)] - line[std::max(0, i * dec - dec)];
+  }
+  float* pre = buf + size_t(kLeanProbe) * n;
+  constexpr int S = 2 * kLeanSteps + 1;
+  const float ds = std::min(0.7f * module / h, 0.6f / kLeanSteps);  // 0.35 module at the bar ends
+  const int win = std::max(8, int(14.f * module / (step * dec)));
+  float E[S][kWideKnots];
+  for (int s = 0; s < S; ++s) {
+    int sh[kLeanProbe];
+    for (int k = 0; k < kLeanProbe; ++k) sh[k] = int(std::lround(float(s - kLeanSteps) * ds * vk[k] / (step * dec)));
+    float acc = 0;
+    for (int i = 0; i < n; ++i) {
+      float a = 0;
+      for (int k = 0; k < kLeanProbe; ++k) a += buf[size_t(k) * n + std::clamp(i + sh[k], 0, n - 1)];
+      pre[i] = acc += a * a;
+    }
+    for (int q = 0; q < kWideKnots; ++q) {
+      const int c = q * (n - 1) / (kWideKnots - 1);
+      E[s][q] = pre[std::min(n - 1, c + win)] - pre[std::max(0, c - win)];
+    }
+  }
+  constexpr float kPen = 0.15f;  // energy share a slope change of one step must gain
+  uint8_t from[kWideKnots][S];
+  float D[S] = {};
+  for (int q = 0; q < kWideKnots; ++q) {
+    float mx = 1e-6f, nd[S];
+    for (int s = 0; s < S; ++s) mx = std::max(mx, E[s][q]);
+    for (int s = 0; s < S; ++s) {
+      int bi = s;
+      float b = D[s];
+      for (int t = 0; t < S; ++t)
+        if (D[t] - kPen * float(std::abs(t - s)) > b) b = D[t] - kPen * float(std::abs(t - s)), bi = t;
+      from[q][s] = uint8_t(bi);
+      nd[s] = b + E[s][q] / mx;
+    }
+    std::memcpy(D, nd, sizeof D);
+  }
+  int s = int(std::max_element(D, D + S) - D);
+  for (int q = kWideKnots - 1; q >= 0; --q) {
+    out->slope[q] = float(s - kLeanSteps) * ds;
+    s = from[q][s];
+  }
+}
+
 // Robust noise sigma of a profile (Immerkaer-style 1D: p - mean of neighbours at distance `sd`).
 SE_NOINLINE float profileNoise(const float* p, const uint8_t* m, int n, int sd, float* tmp) {
   int k = 0;
@@ -1352,6 +1461,7 @@ int g_c128Notch = 0;  // off: +2 soak false reads per 100k (fake-code128), no re
 int g_stitchStopCheck = 1;
 int g_c128Erasure = 1;
 int g_c128Rectify = 0;
+int g_c128Wide = 1;
 void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&) = nullptr;
 
 float moduleFromEdges(const float* edges, int n, float* tmp) {
@@ -1734,7 +1844,16 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
   bool prevLineGlare = false;
   int glareLinesSeen = 0;
   float edgeDensity0 = 0;  // line-0 edges per expected element boundary
-  for (int li = 0; li < edgeLines && bestStrictRec < 0; ++li) {
+  Lean lean{};
+  const float barH = vhi - vlo;
+  const int wideLines = opt.level != 1 && detail::g_c128Wide && barH >= 12.f ? kWideLines : 0;
+  for (int li = 0; li < edgeLines + wideLines && bestStrictRec < 0; ++li) {
+    const bool wide = li >= edgeLines;
+    if (li == edgeLines && wideLines) {  // only on code-like candidates
+      int anchored = 0;
+      for (int i = 0; i < nRec; ++i) anchored = std::max(anchored, int(recs[i].nSym));
+      if (anchored < kWideMinAnchored) break;
+    }
     // nothing anchored on the first 4 lines: not readable by the edge stage (heavy blur -> level 1)
     if (li == 4) {
       bool anchored = false;
@@ -1762,14 +1881,25 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     }
     ++linesDone;
     LineGeom g;
-    g.ox = cx + dx * u0 + bx * lineV[li];
-    g.oy = cy + dy * u0 + by * lineV[li];
+    const float lv = wide ? 0.f : lineV[li];
+    g.ox = cx + dx * u0 + bx * lv;
+    g.oy = cy + dy * u0 + by * lv;
     g.dx = dx * step;
     g.dy = dy * step;
     g.bx = bx;
     g.by = by;
     g.n = n;
-    sampleLine(frame, glareMask, g, opt.rowsPerLine, prof, mask);
+    if (wide) {
+      const float vmid = 0.5f * (vlo + vhi);
+      g.ox = cx + dx * u0 + bx * vmid, g.oy = cy + dy * u0 + by * vmid;
+      if (li == edgeLines)
+        fitLean(frame, g, barH, step, moduleMeasured > 0 ? std::min(moduleMeasured, modEst) : modEst, tmp, mask, votes,
+                (kC128MaxSymbols + 1) * 103, &lean);
+      const int w = li - edgeLines;
+      sampleWide(frame, glareMask, g, lean, dx, dy, barH * (w == 2 ? 0.f : -0.42f), barH * (w == 1 ? 0.f : 0.42f), prof, mask);
+    } else {
+      sampleLine(frame, glareMask, g, opt.rowsPerLine, prof, mask);
+    }
     if (opt.invertPolarity)
       for (int i = 0; i < n; ++i) prof[i] = 255.f - prof[i];
     mprefF[0] = 0;
@@ -1806,7 +1936,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
 
     // profile variants: 0 = as sampled, 1 = folded about the paper level (glare polarity flip, see
     // rectifyProfile; only on lines with both light and dark bars, glare mask ignored)
-    for (int rv = 0; rv < (detail::g_c128Rectify && !opt.invertPolarity ? 2 : 1) && bestStrictRec < 0; ++rv) {
+    for (int rv = 0; rv < (detail::g_c128Rectify && !opt.invertPolarity && !wide ? 2 : 1) && bestStrictRec < 0; ++rv) {
     if (rv == 1) {
       // only on code-like candidates (an anchored partial of >= 3 symbols so far), at most kRectLines lines
       bool codeLike = false;
@@ -1927,6 +2057,9 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
     info->moduleMeasuredPx = moduleMeasured;
   }
 
+  // Evidence that a stop / length is real needs independent scanlines: a full-height line contains every thin one, so
+  // it adds none (soak seed 20261208 clip 2549: thin + full-height line agreed on a fake stop).
+  auto structBit = [&](const Record& R) { return R.line < edgeLines ? 1u << R.line : 0u; };
   auto recCodes = [&](const Record& R, uint8_t* out) {
     out[0] = uint8_t(R.startCode);
     for (int i = 0; i < R.nSym; ++i)
@@ -2226,7 +2359,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             // the last symbol of a stop-less pattern (soak seed 20261208, clip 2549)
             if (R.nSym < 2 || R.merges > 1 || std::fabs(R.unitPx - uRef) > kStopUnitTol * uRef) continue;
             wE[nE++] = R.wAnchor;
-            stopLines |= 1u << R.line;
+            stopLines |= structBit(R);
           }
           units[nu++] = R.unitPx;
         }
@@ -2373,9 +2506,9 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             // is the last symbol of a stop-less pattern + quiet zone: soak seed 20261208, clip 2549)
             if (side == 1 && R.nSym >= 2 && R.merges <= 1 &&
                 (nS == 0 || std::fabs(R.unitPx - uS / nS) <= kStopUnitTol * (uS / nS) || !detail::g_stitchStopCheck))
-              wE += R.wAnchor, uE += R.unitPx, ++nE2, stopLines |= 1u << R.line;
+              wE += R.wAnchor, uE += R.unitPx, ++nE2, stopLines |= structBit(R);
             if (side == 0 && R.startCode >= kStartA && R.nSym >= 2 && R.symCost[0] >= kVoteMargin) sv[R.startCode - kStartA]++;
-            if (detail::g_c128Rectify && R.ckN >= 2 && R.ckN <= kC128AccPos) ckLines[R.ckN] |= 1u << R.line;
+            if (detail::g_c128Rectify && R.ckN >= 2 && R.ckN <= kC128AccPos) ckLines[R.ckN] |= structBit(R);
             for (int j = 0; j < R.nSym && j < kC128AccPos; ++j)
               if (R.symCost[j] >= kVoteMargin) fv[(side * kC128AccPos + j) * 103 + R.sym[j]] += std::min(1.f, R.symCost[j] / 2.f);
           }

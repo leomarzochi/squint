@@ -125,3 +125,40 @@ TEST_CASE("localizer: sheared code ends re-found on the fitted axis (real frame)
   CHECK(pl.runCandidate(v, c[k], nullptr, &got));
   CHECK(got == "LVQG42389");
 }
+
+// A code whose bars continue as sparse parallel edges beside it (rotated text, bag folds) is one connected component.
+TEST_CASE("localizer keeps the dense band of a code joined to parallel edges beside its bars") {
+  RenderParams p;
+  p.modulePx = 2.5f;
+  p.barHeightPx = 70.f;
+  std::vector<uint8_t> codes;
+  encodeCode128("40718293654", 11, false, &codes);
+  std::vector<uint8_t> img(size_t(p.W) * p.H);
+  RenderInfo ri;
+  renderBars(codesToWidths(codes), p, img.data(), p.W, &ri);
+  float cx = 0, y0 = 1e9f;
+  for (const PointF& q : ri.quad.p) cx += 0.25f * q.x, y0 = std::fmin(y0, q.y);
+  const int yIn = int(y0) + 8;
+  for (int y = 0; y < yIn; ++y)  // on one side a few bars run on to the frame border
+    std::memcpy(&img[size_t(y) * p.W + size_t(cx)], &img[size_t(yIn) * p.W + size_t(cx)], 40);
+  const ImageView v{img.data(), p.W, p.H, p.W};
+  Frame s;
+  downsample2x(v, &s);
+  const ImageView sv = s.view();
+  std::vector<uint8_t> scr(localizeLinearScratchBytes(sv.w, sv.h));
+  bool found[2] = {false, false};
+  for (int band = 0; band < 2; ++band) {
+    detail::g_linearBand = band;
+    Candidate c[4];
+    const int n = localizeLinear(sv, 2.f, estimateNoise(sv), c, 4, scr.data(), scr.size());
+    for (int i = 0; i < n; ++i) {  // the code itself: its length, its height, its centre
+      const PointF* q = c[i].quad.p;
+      const float len = std::hypot(q[1].x - q[0].x, q[1].y - q[0].y), hgt = std::hypot(q[3].x - q[0].x, q[3].y - q[0].y);
+      const float cy = 0.25f * (q[0].y + q[1].y + q[2].y + q[3].y);
+      found[band] |= len > 0.85f * ri.lengthPx && hgt < 1.6f * p.barHeightPx && std::fabs(cy - y0 - 0.5f * p.barHeightPx) < 0.3f * p.barHeightPx;
+    }
+  }
+  detail::g_linearBand = 1;
+  CHECK_FALSE(found[0]);  // the scene shows the problem
+  CHECK(found[1]);
+}

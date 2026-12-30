@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -775,4 +776,57 @@ TEST_CASE("code128 soak repro 720p seed20261208: no edge-agree read of a bad-che
   const DecodeResult r = decodeCode128(fr.view(), c, o, nullptr, s.data(), s.size(), &info);
   INFO("path ", info.acceptPath, " text ", std::string(r.text, size_t(r.textLen)));
   CHECK(r.status != Status::Ok);
+}
+
+// Worn, creased label: the bars lean left at one end and right at the other, and light scratches cross every thin
+// scanline. Only the mean of the whole bar height along each bar's own lean (g_c128Wide) reads it.
+TEST_CASE("code128 worn creased label: full-height lines along the leaning bars") {
+  int nThin = 0, nWide = 0;
+  for (const char* txt : {"40718293654", "12345678901", "98765432109", "55501234567"}) {
+    std::vector<uint8_t> codes;
+    REQUIRE(encodeCode128(txt, int(std::strlen(txt)), false, &codes));
+    RenderParams p;
+    p.modulePx = 3.f;
+    p.barHeightPx = 110.f;
+    p.noiseSigma = 2.f;
+    std::vector<uint8_t> flat(size_t(p.W) * p.H);
+    RenderInfo ri;
+    renderBars(codesToWidths(codes), p, flat.data(), p.W, &ri);
+    float cx = 0, cy = 0;
+    for (const PointF& q : ri.quad.p) cx += 0.25f * q.x, cy += 0.25f * q.y;
+    for (uint32_t seed = 1; seed <= 8; ++seed) {
+      Rng r(seed);
+      std::vector<uint8_t> img(flat.size());
+      for (int y = 0; y < p.H; ++y)
+        for (int x = 0; x < p.W; ++x) {
+          const float lean = 0.12f * (float(x) - cx) / (0.5f * ri.lengthPx);
+          const int sx = std::clamp(int(std::lround(float(x) - lean * (float(y) - cy))), 0, p.W - 1);
+          img[size_t(y) * p.W + x] = flat[size_t(y) * p.W + sx];
+        }
+      for (int k = 0; k < 90; ++k) {
+        const float x0 = cx + r.uni(-0.5f, 0.5f) * ri.lengthPx, y0 = cy + r.uni(-55, 55), a = r.uni(-0.9f, 0.9f), l = r.uni(20, 60);
+        for (float t = 0; t < l; t += 0.5f)
+          for (int w = 0; w < 3; ++w) {
+            const int x = int(x0 + t * std::cos(a)), y = int(y0 + t * std::sin(a)) + w;
+            if (x >= 0 && y >= 0 && x < p.W && y < p.H) img[size_t(y) * p.W + x] = 185;
+          }
+      }
+      const Candidate c = candidateFromRender(ri, p.modulePx);
+      Code128Options o;
+      std::vector<uint8_t> scr(decodeCode128ScratchBytes(o));
+      const ImageView v{img.data(), p.W, p.H, p.W};
+      for (int wide = 0; wide < 2; ++wide) {
+        detail::g_c128Wide = wide;
+        const DecodeResult d = decodeCode128(v, c, o, nullptr, scr.data(), scr.size());
+        if (d.status != Status::Ok) continue;
+        CHECK(std::string(d.text, size_t(d.textLen)) == txt);
+        ++(wide ? nWide : nThin);
+      }
+    }
+  }
+  detail::g_c128Wide = 1;
+  CAPTURE(nThin);
+  CAPTURE(nWide);
+  CHECK(nWide >= 22);  // of 32 (26 when written)
+  CHECK(nThin <= 6);   // the scene needs the wide lines (2 when written)
 }

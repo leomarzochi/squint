@@ -16,4 +16,6 @@
   through them, and turns the scan direction onto the code axis when it is straight and tilted 3–25°. The ends and bar extent are then measured again along
   the new axis (along the old bar normal they stopped short of the narrow-module end). Images of 1280x720 and
   larger (the pipeline's full-res fallback) refine the best 16 components instead of 12.
+- **Dense band** (`detail::g_linearBand`, on): a sparse component (fill below 0.4, at least 24 blocks) keeps only its
+  densest band across the bars, so parallel edges joined to a code do not inflate its box.
 - **Cost (native Mac, i7):** about 0.3 ms at 320x180 and 0.6–0.9 ms at 640x360. For tier-low phones, assume 4–6x.

@@ -154,6 +154,7 @@ extern int g_code128Debug;  // test-only: print per-pass diagnostics
 extern int g_c128Notch;  // notch pruning (agent W), default 0 (soak false reads); tests flip it
 extern int g_stitchStopCheck;  // test-only A/B: 0 disables the stitch stop-anchor checks (default 1)
 extern int g_c128Erasure;  // accumulator: one undecided position solved by the checksum (default 1)
+extern int g_c128Wide;  // bar-following full-height lines after the thin ones fail (default 1); 0 for A/B
 extern int g_c128Rectify;  // glare polarity flip: extra pass on the profile folded about the paper level (agent C)
 extern void (*g_c128AcceptHook)(const DecodeResult&, const Code128Info&);  // test/bench-only: every accepted read
 // Derivative-of-Gaussian filter of a profile (exposed for the SIMD/scalar parity test).
