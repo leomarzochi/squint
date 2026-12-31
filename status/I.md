@@ -1,6 +1,7 @@
 # Agent I (bench, QA, docs), wave 2: status
 
 Owned: bench/ (incl. bench/web), ml/synth/, js/, demo/, docs/, README.md. Build dirs: build/I-native (all modules),
+build/I-native-ml (common;ml). Nothing committed.
 
 ## Headline (engine 0.2.0, ABI 2, G final; full table: bench/report/SCOREBOARD.md)
 | suite | zxing hard | ours hard | Δ | buckets < zxing | false ours/zx |
@@ -60,3 +61,4 @@ Owned: bench/ (incl. bench/web), ml/synth/, js/, demo/, docs/, README.md. Build 
 - **G:** live mode: require 2-frame agreement (same track) for Code128 conf < 0.7 before emitting. On blurry frames
   the 33 ms budget is spent → frame drops → later first read than zxing on sweeps. Gate the heavy steps on
   sharpness/motion or cap the budget while the frame is blurry and motion is high.
+- **Owner:** device pass for the tier thresholds (A53 se_bench_tier), fps gate, real clips (P2.6).

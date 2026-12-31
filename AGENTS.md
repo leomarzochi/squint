@@ -50,6 +50,7 @@ source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1   # emcc 7.x, em++, node for W
 - Reporting style is caveman, to save tokens. Final reports and `status/*.md` notes use short fragments and key numbers only, with the final report at most 15 lines. Failures and blockers are still stated plainly. Public docs (README, `docs/`) stay normal prose.
 
 ## No-go list
+- **Never decompile, disassemble, inspect, copy or benchmark any commercial SDK**. Benchmark against open-source projects only (docs/07).
 - Do not add ONNX Runtime Web, TF.js, OpenCV.js or other multi-MB dependencies.
 - Do not change zxing-cpp outside `third_party/zxing-cpp/`. Every patch goes into `third_party/PATCHES.md` (file, reason, upstream status).
 - Do not put work on the main thread except camera control and drawing.

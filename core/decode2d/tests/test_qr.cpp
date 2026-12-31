@@ -327,7 +327,10 @@ TEST_CASE("qr: inverted (light-on-dark) code reads after invertImage") {
 // retries them 0.6 / 1.1 module off the centre line (status/T.md).
 TEST_CASE("findFinderNear: ring cut on the centre lines (real frame)") {
   FILE* f = std::fopen(SE_TEST_DATA_DIR "/real/qr_finder_scratch.pgm", "rb");
-  REQUIRE(f);
+  if (!f) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   int w = 0, h = 0, mx = 0;
   REQUIRE(std::fscanf(f, "P5 %d %d %d", &w, &h, &mx) == 3);
   std::fgetc(f);
@@ -348,7 +351,10 @@ TEST_CASE("findFinderNear: ring cut on the centre lines (real frame)") {
 TEST_CASE("qr logo erasure: foil label with a centre logo reads only with the logo erasures") {
   std::vector<uint8_t> y8;
   int w = 0, h = 0;
-  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_foil_logo_crop.pgm", y8, &w, &h));
+  if (!readPgm(SE_TEST_DATA_DIR "/real/qr_foil_logo_crop.pgm", y8, &w, &h)) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   ImageView v{y8.data(), w, h, w};
   auto run = [&](int logo) {
     se::qr::g_logoErasure = logo;
@@ -365,7 +371,9 @@ TEST_CASE("qr logo erasure: foil label with a centre logo reads only with the lo
     return text;
   };
   CHECK(run(0).empty());
-  CHECK(run(1) == "https://wa.me/550000000000");
+  const std::string text = run(1);  // the number stays private
+  CHECK(text.rfind("https://wa.me/", 0) == 0);
+  CHECK(text.size() == 26);
 }
 
 // Logo erasures keep minSlack: random soft codewords (v2-v6, ec Q/H, every mask) never decode.
@@ -396,7 +404,10 @@ TEST_CASE("qr logo erasure: no decode from random codewords") {
 TEST_CASE("findFinderNear: finder without quiet zone on one side (real frame)") {
   std::vector<uint8_t> y8;
   int w = 0, h = 0;
-  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_open_finder_crop.pgm", y8, &w, &h));
+  if (!readPgm(SE_TEST_DATA_DIR "/real/qr_open_finder_crop.pgm", y8, &w, &h)) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   const se::ImageView v{y8.data(), w, h, w};
   se::qr::FinderHit hit;
   REQUIRE(se::qr::findFinderNear(v, 66.f, 66.f, 10.f, 3.f, &hit));
@@ -412,7 +423,10 @@ TEST_CASE("findFinderNear: finder without quiet zone on one side (real frame)") 
 TEST_CASE("qr mesh: bent real label reads only with the warp mesh fallback") {
   std::vector<uint8_t> y8;
   int w = 0, h = 0;
-  REQUIRE(readPgm(SE_TEST_DATA_DIR "/real/qr_bent_crop.pgm", y8, &w, &h));
+  if (!readPgm(SE_TEST_DATA_DIR "/real/qr_bent_crop.pgm", y8, &w, &h)) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   ImageView v{y8.data(), w, h, w};
   auto run = [&](int mesh) {
     se::qr::g_meshFallback = mesh;
@@ -429,7 +443,9 @@ TEST_CASE("qr mesh: bent real label reads only with the warp mesh fallback") {
     return text;
   };
   CHECK(run(0).empty());
-  CHECK(run(1) == "{\"id\":\"40000000000\",\"t\":\"lm\"}");
+  const std::string text = run(1);  // the parcel number stays private
+  CHECK(text.rfind("{\"id\":\"", 0) == 0);
+  CHECK(text.size() == 29);
 }
 
 // Synthetic cylinder bend + tilt (qr_bench "curvature + tilt": 48 -> 66 % with the mesh): the mesh

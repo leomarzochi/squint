@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates bench/report/SCOREBOARD.md from the bench/out + bench/web/results JSONs (agent I, wave 2).
-cd .
+cd "$(dirname "$0")/../.."
 SOAKS="--soak bench/out/soak-zxing-vanilla-200k.json --soak bench/out/soak-ours-live-200k.json"
 [ -f bench/out/soak-ours-live-800k-seed2.json ] && SOAKS="$SOAKS --soak bench/out/soak-ours-live-800k-seed2.json"
 CMPS=""

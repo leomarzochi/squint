@@ -10,7 +10,7 @@ import run_real as r
 
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(r.ROOT, 'bench/out/real-stills')
 clips = os.path.join(r.ROOT, 'bench/web/clips/real')
-truth = json.load(open(os.path.join(r.ROOT, 'bench/real/truth.json')))['clips']
+truth = json.load(open(os.path.join(clips, 'truth.json')))['clips']
 buckets = []
 for fn in sorted(os.listdir(clips)):
     if not fn.endswith('.seclip'): continue

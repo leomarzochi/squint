@@ -43,6 +43,7 @@ The following are **ours**:
 | `simd-st` | `-msimd128` | SIMD detected (`WebAssembly.validate` on a SIMD probe module) |
 | `scalar-st` | none | fallback |
 
+The engine always runs in a dedicated worker. In `simd-mt`, parallelism is **per-ROI** (decode candidates in parallel) and **per-tile** (preprocessing). It is never per-frame, because latency matters more than throughput. COOP/COEP headers: (`Cross-Origin-Embedder-Policy: credentialless`, `Cross-Origin-Opener-Policy: same-origin`).
 
 ## ADR-4: Frame acquisition with zero-copy luminance first
 - Primary: `MediaStreamTrackProcessor` (in the worker where supported, or on the main thread and transferring `VideoFrame`), then `VideoFrame.copyTo(buffer, {rect, layout})` of the **Y plane only** when `format` is `I420` / `NV12`.

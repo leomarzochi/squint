@@ -66,3 +66,4 @@ cd demo && npm install && npm run dev        # HTTPS on :8890, host: true
 5. **QR min length / dedupe:** `se_config` has `min_len_code128` only. QR `minLength` and `duplicateCooldownMs` are applied on the JS side for now; add them if the engine needs them (e.g. for fusion).
 6. `try_harder` is 0 in live mode (as you documented: slow). Tell me if a tier should turn it on.
 
+**To the coordinator:** reflect the TS API additions (P1.5 row) in docs/08, and tick P1.1, P1.3–P1.7 (desktop) and P2.4/P2.5 (harness). P1.2/P4.8 are done in code, but their device acceptance is pending.

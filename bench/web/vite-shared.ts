@@ -10,6 +10,7 @@ export const ENGINE_DIR = join(REPO_ROOT, "dist/engine");
 type Res = { setHeader: (k: string, v: string) => void; statusCode: number; end: (b?: string) => void };
 type Req = { url?: string };
 
+// Cross-origin isolation headers so the threaded WASM build (simd-mt) can run.
 // WebKit (Safari, and every iOS browser) supports only COEP require-corp: with "credentialless" it is not
 // cross-origin isolated, so the scanner falls back to simd-st (seen on the iPhone 17 Pro Max clips).
 // SE_WEBKIT_COEP=1 sends require-corp to WebKit user agents so simd-mt can run there (all our subresources are

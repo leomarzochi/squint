@@ -58,7 +58,6 @@ Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 
 - Not checked: heat / battery on phone (more CPU while failing), 720p soak, scripts/ci.sh in full.
 - Next: QR on foil. Extra reads only through the ~28 ms deblur + re-find step at confidence 0.19: needs another idea.
 
-- **Going public (pending, repo PRIVATE):** old commits: author email -> GitHub no-reply (needs history rewrite + force push); drop owner's private photos from tree + history. zxing sample photos stay (owner OK). New commits already use the no-reply address.
 
 ## Open items (priority order)
 1. **No open false reads.** 1280x720 20k soak at the default seed on HEAD ead5a3e: 0 false (wall 861 s, engine median 26.8 ms, p95 115.9 ms). 1920x1080 10k soak, default seed: 0 false (wall 605 s, engine median 34.6 ms, p95 166 ms, 95% bound 0.0003). Soak coverage is complete for 640x360, 1280x720, 1920x1080.
@@ -79,6 +78,7 @@ Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 
 - **Gates:** no read-rate regression above 2%, no p95 regression above 5% on any bucket, 0 false reads, WASM 0 warnings at -Wall -Wextra, wrapper at most 35 KB gz, each wasm at most 470 KB.
 - **Agents:** at most 3 in parallel. Sonnet when quality is equal, opus for hard algorithms. Each agent uses its own build/<letter>-* dirs and does no git; the coordinator commits and pushes. Reports at most 15 lines, caveman style. Agents can be cut off by usage limits: do NOT resume them automatically after the reset, ask the user first. A worktree-built se-bench needs `--suite /full/path/bench/datasets/synth-quick`.
 - **Caveats:** soak and live tests use wall time, so run them on a quiet machine (check `uptime`). Another agent's half-built module can break your build: use `-DSE_MODULES`.
+- **Rules:** benchmark against open source only; never inspect or benchmark any commercial SDK (AGENTS.md). CodeGraph: `codegraph sync`, then `codegraph explore "<symbols>"`.
 - **iOS facts:** worker-mstp frames are landscape 1280x720 with no VideoFrame.rotation while the `<video>` is portrait; `mapQuad(rotation, flip)` is in js/src/worker-runtime.ts, overlay in js/src/overlay.ts.
 - **Recording clips:** the demo's record mode (.seclip). See bench/web/CLIP_FORMAT.md.
 - **Code 128 flags** (code128.h): `g_stitchStopCheck`, `g_c128Notch` (off), `g_c128Erasure` (on), `g_c128Rectify` (off), `g_c128AcceptHook` (debug). `Code128Info.acceptPath`: 0 strict, 1 edge estimators agree, 2 stitched votes, 3 model-based, 4 cross-frame accumulator, 5 accumulator erasure solve.

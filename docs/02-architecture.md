@@ -58,6 +58,7 @@ squint/
   js/                  src/{scanner.ts, camera.ts, frame-source.ts, worker.ts, protocol.ts, tier.ts, overlay.ts}
   ml/                  synth/ (data generator), train.py, qat.py, export.py, reference_infer.py
   bench/               datasets/ (gitignored, fetched by script), cli/ (native), web/ (browser harness), report/
+  demo/                Vite app (with COOP/COEP headers)
   docs/  AGENTS.md  README.md
 ```
 

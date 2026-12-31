@@ -2,13 +2,13 @@
 """Real-clip benchmark: live replay (clip_replay) + still mode (se-bench) on sampled frames.
 
   python3 bench/real/run_real.py [--build build/T-native] [--clips bench/web/clips/real]
-                                 [--truth bench/real/truth.json] [--still 5] [--engines ours,zxing-vanilla]
+                                 [--truth bench/web/clips/real/truth.json] [--still 5] [--engines ours,zxing-vanilla]
                                  [--budget 30] [--tier 2] [--out bench/out/real.json] [--only substr]
 
 Per clip: live read yes/no, frames-to-first-read (f2fr, 1-based processed index in clip order), wrong reads,
 ms/frame (median, p95); still mode: frames read / sampled, ms median, per engine.
 
-Truth (bench/real/truth.json, tracked; a copy may sit next to the clips): keyed by clip file stem.
+Truth (truth.json next to the clips, private like them): keyed by clip file stem.
   "expected": reads that count as correct. "others": other real codes in the scene (a read of one is
   reported as "other", not as a false read). Without "expected", any read counts as a read ("?").
 The .seclip clips themselves are gitignored (bench/web/clips/); the header's own `expected` is ignored
@@ -132,7 +132,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--build', default=os.path.join(ROOT, 'build/T-native'))
     ap.add_argument('--clips', default=os.path.join(ROOT, 'bench/web/clips/real'))
-    ap.add_argument('--truth', default=os.path.join(ROOT, 'bench/real/truth.json'))
+    ap.add_argument('--truth', default=os.path.join(ROOT, 'bench/web/clips/real/truth.json'))
     ap.add_argument('--still', type=int, default=5, help='frames sampled per clip for still mode (0 = skip)')
     ap.add_argument('--engines', default='ours,zxing-vanilla')
     ap.add_argument('--budget', type=float, default=30)

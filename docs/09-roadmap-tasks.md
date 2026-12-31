@@ -34,6 +34,7 @@ Phases run in order. Inside a phase, tasks may run in parallel unless they list 
   - *Result (B):* the full protocol + a `destroyed` ack. I420/NV12 is `copyTo`'d straight into `se_frame_buffer` at the stride, and the worker restarts once on a crash.
 - [x] **P1.5 Scanner API** as in [08](08-public-api.md), minus advanced config.
   - *Result (B):* `createScanner` per docs/08 plus the additions recorded there (`backend`, `createWorker`, `debug`, `attach({stream})`, `torch`/`echo`, `invalid-config`).
+- [x] **P1.6 Demo app** (`demo/`): Vite with COOP/COEP middleware, plus `host: true` and HTTPS (`@vitejs/plugin-basic-ssl`) for phone testing. Has a result list, quad overlay, debug telemetry panel, torch button, and **record mode** (saves Y-plane clips plus metadata).
   - *Result (B):* Vite demo with COOP/COEP + HTTPS, overlay, telemetry, torch, backend switch, and record mode → `.seclip`.
 - [x] **P1.7 Tiering micro-benchmark** (`tier.ts` + `se_bench_tier`).
   - *Result (B/G/I):* `se_bench_tier` (G) measures 12.6 ms in WASM simd-st on desktop. `tier.ts` uses it, with thresholds recalibrated to high < 20 / low > 45 ms (docs/03), the JS placeholder scale set to 1.56, and the cache key bumped to v2. **Owner-only:** the A53 device check.

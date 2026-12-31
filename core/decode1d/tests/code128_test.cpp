@@ -511,7 +511,10 @@ TEST_CASE("code128 cross-frame accumulator reads what no single frame can") {
 // axis (core/localize refineAxis) and the code reads.
 TEST_CASE("real frame: sheared Code 128 at a steep angle (localizer axis fit)") {
   Frame fr;
-  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_hard_angle_crop.pgm").c_str(), &fr));
+  if (!readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_hard_angle_crop.pgm").c_str(), &fr)) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   ImageView v = fr.view();
   std::vector<uint8_t> scr(localizeLinearScratchBytes(v.w, v.h));
   int reads[2] = {0, 0};
@@ -537,7 +540,10 @@ TEST_CASE("real frame: sheared Code 128 at a steep angle (localizer axis fit)") 
 // ("notches" inside bars). Notch pruning gives the stop-anchored pass 6+ correct symbols (was 3).
 TEST_CASE("real frame: glare-textured Code 128, notch pruning lengthens the anchored read") {
   Frame fr;
-  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_glare_flip_crop.pgm").c_str(), &fr));
+  if (!readPGM((std::string(SE_TEST_DATA_DIR) + "/real/c128_glare_flip_crop.pgm").c_str(), &fr)) {
+    MESSAGE("private photo not in the repo: skipped");
+    return;
+  }
   ImageView v = fr.view();
   Candidate c;
   c.quad.p[0] = {48, 110}, c.quad.p[1] = {558, 82}, c.quad.p[2] = {558, 92}, c.quad.p[3] = {48, 120};
