@@ -26,6 +26,7 @@ struct QrOptions {
   // can run it once per item across several decodeQR calls (cost cap, status/Y.md glare-small p95).
   bool allowMesh = true;
   bool* meshRan = nullptr;
+  bool thinInk = false;  // finder search also accepts rings printed too thin or too bold (foil)
 };
 
 // Soft codewords of one frame (for fusion). Bits are MSB first, after unmasking, > 0 = bit 1.

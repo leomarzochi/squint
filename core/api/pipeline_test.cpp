@@ -503,3 +503,59 @@ TEST_CASE("live: QR deblur on a clear motion PSF, Code 128 contrast crops on a l
     se_destroy(e);
   }
 }
+
+// QR on a foil wrapper: a bent code in a frame with a bright reflection elsewhere needs the warp mesh.
+TEST_CASE("live: QR warp mesh with a reflection outside the code") {
+  using namespace se::qrtest;
+  const std::string text = "https://example.com/foil/0123";
+  QrSymbol sym;
+  REQUIRE(encodeQR(text, 1, 4, 3, &sym));
+  Img im;
+  im.w = 1280;
+  im.h = 720;
+  im.px.assign(1280 * 720, 60.f);
+  RenderParams rp;
+  rp.modToPix = placeSymbol(sym.dim, 5.2f, 640, 360, -1.5f);
+  rp.curvature = 0.06f;
+  rp.quiet = 1;
+  renderQR(sym, rp, im);
+  gaussianBlur(im, 0.8f);
+  std::mt19937 rng(7);
+  addNoise(im, rng, 2.f);
+  for (int y = 20; y < 80; ++y)
+    for (int x = 1000; x < 1100; ++x) im.at(x, y) = 255;
+  std::vector<uint8_t> px;
+  toY8(im, px);
+  se_engine* e = makeEngine(1280, 720, SE_ENGINE_NO_ZXING | SE_ENGINE_NO_ML);
+  REQUIRE(e);
+  se::BudgetPolicy policy = e->sched.policy();
+  policy.capMs = 0;  // no cap: the machine's speed does not matter
+  e->sched.setPolicy(policy);
+  int n = 0;
+  for (int f = 0; f < 4 && n == 0; ++f) {
+    REQUIRE(upload(e, px.data(), 1280, 720));
+    n = se_process_frame(e, 1280, 720, 1000.0 + 33.3 * f, 5000.0);
+  }
+  CHECK(n == 1);
+  int k = 0;
+  const se_result* r = se_results(e, &k);
+  if (k > 0) CHECK(std::string(r[0].text, r[0].text_len) == text);
+  se_destroy(e);
+}
+
+// False reads of the soak: blurred fakes of 4 symbols. c1341: no stop pattern, two full-height lines (the same pixels
+// averaged twice) agreed on a soft read. c389: wrong checksum, the model fit agreed on every line with poor ends.
+TEST_CASE("live: no Code 128 read on short blurred fakes") {
+  for (const char* name : {"c1341_seed777_f24.pgm", "c389_seed77_f10.pgm"}) {
+    CAPTURE(name);
+    se::testh::Frame f;
+    REQUIRE(se::testh::readPGM((std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/" + name).c_str(), &f));
+    se_engine* e = makeEngine(f.w, f.h);
+    REQUIRE(e);
+    for (int k = 0; k < 3; ++k) {
+      REQUIRE(upload(e, f.px.data(), f.w, f.h));
+      CHECK(se_process_frame(e, f.w, f.h, 1000.0 + 33.0 * k, 1e9) == 0);
+    }
+    se_destroy(e);
+  }
+}

@@ -661,3 +661,53 @@ TEST_CASE("qr finder: 2-finder candidates score 0.6-0.8, below triples") {
   CHECK(best >= 0.6f);
   CHECK(best <= 0.8f);
 }
+
+// QR printed on foil: rings of ~0.55 module, gaps of ~1.45, and a label cut at two finders, whose outer rings run into
+// the dark background. `cut`: no quiet zone on the left.
+namespace {
+int thinInkReads(bool cut) {
+  int ok = 0;
+  for (int k = 0; k < 12; ++k) {
+    QrSymbol sym;
+    const std::string text = "https://example.com/foil" + std::to_string(k);
+    REQUIRE(encodeQR(text, 3, 4, -1, &sym));
+    const float m = 3.6f + 0.1f * k, bias = 0.22f, ang = 0.01f * (k - 6), ca = std::cos(ang) / m, sa = std::sin(ang) / m;
+    const int W = 260, H = 240, ss = 4;
+    std::vector<uint8_t> y8(W * H);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        float s = 0;
+        for (int q = 0; q < ss * ss; ++q) {
+          const float px = x + (q % ss + 0.5f) / ss - 40, py = y + (q / ss + 0.5f) / ss - 40;
+          const float u = ca * px + sa * py, v = ca * py - sa * px;
+          auto dark = [&](float a, float b) {
+            const int c = static_cast<int>(std::floor(a)), r = static_cast<int>(std::floor(b));
+            return r >= 0 && c >= 0 && r < sym.dim && c < sym.dim && sym.dark(r, c);
+          };
+          const bool ink = dark(u - bias, v - bias) && dark(u + bias, v - bias) && dark(u - bias, v + bias) && dark(u + bias, v + bias);
+          const bool label = u > (cut ? bias : -3) && v > -3 && u < sym.dim + 3 && v < sym.dim + 3;
+          s += ink || !label ? 50.f : 180.f;
+        }
+        y8[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(s / (ss * ss));
+      }
+    const ImageView v{y8.data(), W, H, W};
+    QrOptions o;
+    o.thinInk = true;
+    Candidate c[8];
+    const int n = localizeQR(v, 1.0f, c, 8, scratch().data(), scratch().size(), -1, true);
+    for (int i = 0; i < n; ++i) {
+      const DecodeResult r = decodeQR(v, c[i], o, nullptr, scratch().data(), scratch().size());
+      if (r.status != Status::Ok) continue;
+      CHECK(std::string(r.text, r.textLen) == text);
+      ++ok;
+      break;
+    }
+  }
+  MESSAGE("thin ink reads " << ok << "/12, cut " << cut);
+  return ok;
+}
+}  // namespace
+
+TEST_CASE("qr finder: thin ink rings (foil)") { CHECK(thinInkReads(false) >= 11); }
+
+TEST_CASE("qr finder: thin ink rings, label cut at the finders") { CHECK(thinInkReads(true) >= 8); }

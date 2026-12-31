@@ -4,6 +4,8 @@ All notable user-visible changes to `squint` are listed here. The format follows
 
 ## [Unreleased]
 
+- QR codes on foil read live: finder patterns printed too thin or cut at the label edge are now found, and the warp mesh is no longer blocked by reflections outside the code. On the recorded foil clip (desktop, 33 ms budget) every start reads, with a median first read of 0.28 s; before, one start in three never read. A recorded badly wrinkled QR label went from 0.28 to 0.08 s median.
+- Fixed: two rare false Code 128 reads on blurred codes of 4 symbols or fewer. Averaged full-height scanlines no longer count as independent reads of such codes, and a model-based read is rejected when the start and stop patterns fit much worse than the symbols.
 - Fixed: after several seconds with no code in view, the engine took the 8 fps idle rate for a slow device, degraded its decoder and never recovered at the 20 fps phone cap. It now uses the engine time per frame.
 - Faster first read on slow phones: the frame budget is 100 ms on tier-low and 60 ms on mid (was 30 and 33).
 - Worn, creased or pen-marked Code 128 labels read much sooner: when thin scanlines fail, the decoder averages along the full bar height, following bars that lean, and the localizer no longer stretches a code's box over parallel edges beside it. Nearly complete reads are retried first on the next frame. On the recorded worn label, the median live first read went from about 2.5 s to about 1.0 s (desktop, one clip).
@@ -12,7 +14,7 @@ All notable user-visible changes to `squint` are listed here. The format follows
 - Fixed: a rare false Code 128 read (present since 0.3.0). Combining scanlines could count the stop pattern as an extra symbol although several scanlines had seen the complete code fail its checksum.
 - Wrinkled QR codes read live: finder patterns distorted by a fold are now fitted on their own, the warp mesh runs before the flat retries on large modules, and when the localizer misses the code the whole half-size frame is searched for finder patterns. A recorded wrinkled label that never read now has a median live first read of about 0.3 s (desktop, one clip). Cost: frames where nothing reads take longer (13 to 24 ms median, 46 to 66 ms p95 on the desktop bench without a frame limit; live scanning is still capped by the frame budget).
 - Live mode reads more motion-blurred QR codes and more damaged or blurred Code 128.
-- Engine wasm 398 → 275 KB gz (simd-st): zxing charset tables are gone from the WASM build (the worker decodes Big5, GBK, GB18030, EUC-KR, Shift_JIS, ISO 8859-x and Windows code pages with `TextDecoder`), and only the Code 128 row reader is compiled into zxing. Result `text` and `bytes` are unchanged. Size budget lowered from 470 to 280 KB gz per engine wasm.
+- Engine wasm 398 → 277 KB gz (simd-st): zxing charset tables are gone from the WASM build (the worker decodes Big5, GBK, GB18030, EUC-KR, Shift_JIS, ISO 8859-x and Windows code pages with `TextDecoder`), and only the Code 128 row reader is compiled into zxing. Result `text` and `bytes` are unchanged. Size budget lowered from 470 to 280 KB gz per engine wasm.
 
 ## [0.3.0] - 2026-12-17
 

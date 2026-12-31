@@ -22,8 +22,9 @@ size_t localizeQRScratchBytes(int w, int h);
 // Returns 0 if the scratch buffer is too small (see localizeQRScratchBytes).
 // rowMode: -1 = default (qr::g_rowMode: every 2nd row + two-sided fill-in, ~-16% time), 0 = every
 // row (still images: full effort, no candidate-set change on failing images).
+// thinInk: without a triple, look again for finders with thin or bold ink and finders cut by the label edge.
 int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxOut, uint8_t* scratch,
-               size_t scratchBytes, int rowMode = -1);
+               size_t scratchBytes, int rowMode = -1, bool thinInk = false);
 
 // ROI-restricted finder (ML-guided path): runs localizeQR on the axis-aligned bounding box of each
 // ROI quad (rois[] in FULL-res coords, i.e. img coords * scaleToFull), padded by padFrac of its
@@ -50,7 +51,8 @@ struct FinderHit {
 // Local search for one finder pattern around (px,py) (full-res coords), within ~`radiusMod`
 // modules of the prediction. Uses a window-local threshold, no scratch beyond the stack.
 // Returns true and the refined centre/module size if a pattern is found.
-bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, float radiusMod, FinderHit* out);
+bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, float radiusMod, FinderHit* out,
+                    bool thinInk = false);
 
 // Symbol dimension from the runs along a timing pattern between two finder centres a and b that
 // were already shifted onto the timing row (mA, mB: module size along the line at each end).

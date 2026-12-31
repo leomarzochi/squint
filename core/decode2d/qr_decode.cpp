@@ -366,14 +366,14 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
   bool found[4];
   const float radius = opt.effort >= 2 ? 3.0f : 2.0f;
   for (int i = 0; i < 4; ++i) {
-    found[i] = (opt.effort >= 2 || i != 2) && qr::findFinderNear(frame, pred[i].x, pred[i].y, m, radius, &hit[i]);
+    found[i] = (opt.effort >= 2 || i != 2) && qr::findFinderNear(frame, pred[i].x, pred[i].y, m, radius, &hit[i], opt.thinInk);
   }
   // live effort 1 without the TL/TR/BL triple (2-finder candidate, often the wrong side guess on a
   // bent label): search the missing corners, BR included, at the effort-2 radius. Bent clip reads
   // live. Live only: in stills the bar-pattern fakes of Code 128 images pay for it (c128 p95 +12 %).
   if (opt.effort == 1 && opt.timeUp && !(found[0] && found[1] && found[3]))
     for (int i = 0; i < 4; ++i)
-      if (!found[i]) found[i] = qr::findFinderNear(frame, pred[i].x, pred[i].y, m, 3.0f, &hit[i]);
+      if (!found[i]) found[i] = qr::findFinderNear(frame, pred[i].x, pred[i].y, m, 3.0f, &hit[i], opt.thinInk);
   // live (deadline set), effort 2, no finder at any corner (ML-only box): 4 orientations x versions
   // x variants on a quad that is not a QR, ~5 ms, 0 hits on the clips. The freed time reads blurred
   // codes earlier (qr-motion-blur-settle f2fr 19 -> 2). Still images keep the full search.

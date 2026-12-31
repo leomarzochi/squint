@@ -21,6 +21,12 @@ constexpr float kTolCross = 0.65f; // vertical / horizontal re-check
 // 2 finders + inferred third (glare over one finder): up to v21. Larger hypotheses were mostly
 // glare / texture pairs whose huge quads cost ~50 ms each in the still cascade (status/N.md).
 constexpr float kMax2FinderDim = 101.f;
+constexpr float kInkMinModule = 1.8f;  // px: below this a run bias is quantisation, not ink
+constexpr float kSolidRows = 2.2f;     // row hits per module of a real finder: its centre is 3 modules high
+constexpr int kCutSeeds = 3;           // cut finders are searched around this many solid hits
+constexpr float kCutReach = 40.f;      // modules around a seed: v4 corner to corner is 37
+constexpr float kOddPairTiming = 0.8f;
+constexpr float kCutMaxModule = 4.5f;  // px: larger centres swallow the 15x15 threshold window
 
 inline size_t alignUp(size_t v) { return (v + 63) & ~size_t(63); }
 
@@ -42,6 +48,8 @@ struct Clusters {
   // findFinderNear last pass only: one outer dark ring may merge with a dark background (label cut at
   // the finder, no quiet zone: Foil-missing_limit, Glare_on_parte clips). Not in the frame-wide scan.
   bool openEnd = false;
+  // rings printed too thin or too bold (ratioInk). Only where the nominal widths found nothing.
+  bool ink = false;
   // fast path: does a recent cluster already cover this row hit?
   int findRecent(float cx, int y, float module) {
     for (int i = n - 1; i >= 0; --i) {
@@ -87,6 +95,19 @@ inline bool ratioOk(const int r[5], float tol, float* module) {
   return true;
 }
 
+// 1:1:3:1:1 printed too thin or too bold (QR on foil: rings of 0.5 module, gaps of 1.8). The bias moves both
+// edges of every dark run, so the distances between like edges stay 2:4:4:2.
+inline bool inkOff(int dist, int ref) { return std::abs(48 * dist - 4 * ref) > ref; }  // more than 1/4 off ref / 12
+inline bool ratioInk(const int r[5], float* module) {
+  const int s = r[0] + r[4] + 2 * (r[1] + r[2] + r[3]);  // 12 modules
+  if (s < 12 * kInkMinModule) return false;
+  if (inkOff(r[0] + r[1], 2 * s) || inkOff(r[3] + r[4], 2 * s) || inkOff(r[1] + r[2], 4 * s) || inkOff(r[2] + r[3], 4 * s))
+    return false;
+  if (std::min({r[0], r[1], r[3], r[4]}) * 48 < s || r[2] * 12 < s) return false;  // rings >= 1/4 module, centre >= 1
+  *module = s / 12.0f;
+  return true;
+}
+
 // 1:1:3:1:1 with one outer dark run open-ended (>= ~1 module): module from the inner 5 modules.
 inline bool ratioOpen(const int r[5], float tol, float* module) {
   const int inner = r[1] + r[2] + r[3];
@@ -98,6 +119,25 @@ inline bool ratioOpen(const int r[5], float tol, float* module) {
   if (std::fabs(r[0] - m) > d && std::fabs(r[4] - m) > d) return false;  // only one side open
   *module = m;
   return true;
+}
+
+// ratioOpen + ratioInk: like-edge distances 4:4:2 towards the closed side.
+inline bool ratioOpenInk(const int r[5], float* module) {
+  for (int o = 0; o < 5; o += 4) {  // o: the open run
+    const int far = r[4 - o], a = o ? r[1] : r[3], b = o ? r[3] : r[1];
+    const int s = far + 2 * a + 2 * r[2] + b;  // 10 modules
+    if (s < 10 * kInkMinModule || std::min({r[o], far, a, b}) * 40 < s || r[2] * 10 < s) continue;
+    auto off = [s](int dist, int m) { return std::abs(10 * dist - m * s) * 4 > m * s; };
+    if (off(far + a, 2) || off(a + r[2], 4) || off(r[2] + b, 4)) continue;
+    *module = s / 10.0f;
+    return true;
+  }
+  return false;
+}
+
+inline bool ratioAny(const int r[5], float tol, bool open, bool ink, float* module) {
+  return ratioOk(r, tol, module) || (ink && ratioInk(r, module)) || (open && ratioOpen(r, tol, module)) ||
+         (open && ink && ratioOpenInk(r, module));
 }
 
 // Walk from (x,y) along (dx,dy) collecting [centre-dark, light, dark] run lengths. Returns false
@@ -126,7 +166,7 @@ bool walk(const Dark& dark, int w, int h, int x, int y, int dx, int dy, int maxR
 // Cross-check along direction (dx,dy) through (x,y). Returns centre offset (in steps) and total.
 template <class Dark>
 bool crossCheck(const Dark& dark, int w, int h, int x, int y, int dx, int dy, float expTotal, float tol,
-                float* centreOff, float* total, bool open = false) {
+                float* centreOff, float* total, bool open = false, bool ink = false) {
   const int maxRun = static_cast<int>(expTotal) + 4;
   int a[3], b[3];
   if (!dark(x, y)) return false;
@@ -134,9 +174,8 @@ bool crossCheck(const Dark& dark, int w, int h, int x, int y, int dx, int dy, fl
   if (!walk(dark, w, h, x, y, dx, dy, maxRun, b, open)) return false;
   const int r[5] = {a[2], a[1], a[0] + b[0] - 1, b[1], b[2]};
   float m;
-  const bool closed = ratioOk(r, tol, &m);
-  if (!closed && !(open && ratioOpen(r, tol, &m))) return false;
-  const float t = closed ? static_cast<float>(r[0] + r[1] + r[2] + r[3] + r[4]) : 7 * m;
+  if (!ratioAny(r, tol, open, ink, &m)) return false;
+  const float t = 7 * m;
   if (t < 0.5f * expTotal || t > 2.0f * expTotal) return false;
   // centre of the centre run relative to (x,y): run spans [-(a0-1), b0-1]
   *centreOff = (static_cast<float>(b[0] - 1) - static_cast<float>(a[0] - 1)) * 0.5f;
@@ -154,7 +193,7 @@ struct BinDark {
 // last 5 runs (dark first) match 1:1:3:1:1, cross-check and add to the clusters.
 template <class Dark>
 inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int runs[5], float m, Clusters& cl) {
-  const float total = 7 * m;  // == run sum (ratioOk); open-ended pattern (ratioOpen): 7 inner modules
+  const float total = 7 * m;
   const int c2start = x - runs[4] - runs[3] - runs[2];
   float cx = c2start + runs[2] * 0.5f;
   const int recent = cl.findRecent(cx, y, m);
@@ -166,13 +205,13 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   }
   float off, vt;
   int ix = static_cast<int>(cx);
-  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd)) {
+  if (!crossCheck(dark, w, h, ix, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd, cl.ink)) {
     if (!cl.offCentreRetry) return;
     // same for the vertical check: columns 0.6 / 1.1 module off the run centre
     bool ok = false;
     for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
       const int xx = ix + static_cast<int>(std::lround(total * (f / 7.0f)));
-      if (xx != ix && xx >= 0 && xx < w && crossCheck(dark, w, h, xx, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd)) {
+      if (xx != ix && xx >= 0 && xx < w && crossCheck(dark, w, h, xx, y, 0, 1, total, kTolCross, &off, &vt, cl.openEnd, cl.ink)) {
         ok = true;
         break;
       }
@@ -182,7 +221,7 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   const float cy = y + 0.5f + off;
   float offh, ht;
   int iy = static_cast<int>(cy);
-  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd)) {
+  if (!crossCheck(dark, w, h, ix, iy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd, cl.ink)) {
     if (!cl.offCentreRetry) return;
     // a scratch / fold / glare speck can cut the ring right on the centre row (real labels): retry the
     // horizontal check 0.6 / 1.1 module off centre (still inside the 3x3 centre); the vertical and
@@ -190,7 +229,7 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
     bool ok = false;
     for (float f : {-0.6f, 0.6f, -1.1f, 1.1f}) {
       const int yy = iy + static_cast<int>(std::lround(total * (f / 7.0f)));
-      if (yy != iy && yy >= 0 && yy < h && crossCheck(dark, w, h, ix, yy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd)) {
+      if (yy != iy && yy >= 0 && yy < h && crossCheck(dark, w, h, ix, yy, 1, 0, total, kTolCross, &offh, &ht, cl.openEnd, cl.ink)) {
         ok = true;
         break;
       }
@@ -202,11 +241,11 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   float cy2 = cy;
   {
     float o2, t2;
-    if (crossCheck(dark, w, h, static_cast<int>(cx), iy, 0, 1, vt, kTolCross, &o2, &t2, cl.openEnd)) {
+    if (crossCheck(dark, w, h, static_cast<int>(cx), iy, 0, 1, vt, kTolCross, &o2, &t2, cl.openEnd, cl.ink)) {
       cy2 = iy + 0.5f + o2;
       vt = t2;
       float o3, t3;
-      if (crossCheck(dark, w, h, static_cast<int>(cx), static_cast<int>(cy2), 1, 0, ht, kTolCross, &o3, &t3, cl.openEnd)) {
+      if (crossCheck(dark, w, h, static_cast<int>(cx), static_cast<int>(cy2), 1, 0, ht, kTolCross, &o3, &t3, cl.openEnd, cl.ink)) {
         cx = static_cast<int>(cx) + 0.5f + o3;
         ht = t3;
       }
@@ -216,8 +255,8 @@ inline void onPatternEnd(const Dark& dark, int w, int h, int x, int y, const int
   float offd, dt;
   // diagonal check (loose): the pattern must be present along at least one diagonal
   const bool diag = ht < 17.5f || vt < 17.5f ||  // < 2.5 px modules: too coarse for diagonals
-                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, 1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd) ||
-                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, -1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd);
+                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, 1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd, cl.ink) ||
+                    crossCheck(dark, w, h, static_cast<int>(cx), iy, 1, -1, vt * 0.7071f, 0.75f, &offd, &dt, cl.openEnd, cl.ink);
   if (diag) cl.add(cx, cyFinal, (ht + vt) / 14.0f, y);
 }
 
@@ -237,7 +276,7 @@ void scanRegion(const Dark& dark, int w, int h, int x0, int y0, int x1, int y1, 
       else runs[nruns++] = curLen;
       // a pattern ends with a dark run, starts with a dark run
       float m;
-      if (cur && nruns == 5 && (ratioOk(runs, kTol, &m) || (cl.openEnd && ratioOpen(runs, kTol, &m))))
+      if (cur && nruns == 5 && ratioAny(runs, kTol, cl.openEnd, cl.ink, &m))
         onPatternEnd(dark, w, h, x, y, runs, m, cl);
       cur = d;
       curLen = 1;
@@ -254,9 +293,11 @@ void scanRegion(const Dark& dark, int w, int h, int x0, int y0, int x1, int y1, 
 // while keeping (almost) every row through a finder centre. With g_fill2 the odd row is scanned
 // around the hits of both even neighbours (a finder whose only clean rows are odd still needs one
 // even-row hit within 1 row): no read-rate loss at 1.5-2 px modules (one-sided fill-in: -10 pts).
+// cl.ink: ratioInk instead of the nominal widths, with cl.openEnd also one open end (every run is tested, no SIMD filter).
 void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int y1, int rowStep, Clusters& cl,
                    bool fillIn = false) {
   BinDark dark{bin, w};
+  const bool ink = cl.ink;
   constexpr int kMaxT = 4096;
   // run boundaries of one row: T[0] = x0, ..., T[nt-1] = x1 (+ slack for unconditional stores)
   alignas(16) int T[kMaxT + 32];
@@ -269,7 +310,9 @@ void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int
     const int t0 = T[k - 4], t5 = T[k + 1];
     const int runs[5] = {T[k - 3] - t0, T[k - 2] - T[k - 3], T[k - 1] - T[k - 2], T[k] - T[k - 1], t5 - T[k]};
     float m;
-    if (!ratioOk(runs, kTol, &m)) return;
+    if (!(ink ? (cl.openEnd ? ratioAny(runs, kTol, true, true, &m) : ratioInk(runs, &m))
+               : ratioOk(runs, kTol, &m)))
+      return;
     if (record && nHits < kMaxHits) {
       hitA[nHits] = t0 - (t5 - t0) / 2;
       hitB[nHits] = t5 + (t5 - t0) / 2;
@@ -310,10 +353,19 @@ void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int
     // |14 r - 2 tot| <= tot + 2 (outer runs), |14 r2 - 6 tot| <= 3 tot + 6, tot >= 9.
     const int darkParity = (r[x0] != 0) ? 0 : 1;  // k with (k & 1) == darkParity are dark runs
     int k = 4;
+    if (ink && cl.openEnd) {
+      for (k += darkParity; k + 1 < nt; k += 2) handle(k, nt, y);
+      return;
+    }
 #if SE_SIMD
     for (int i = nt; i < nt + 8; ++i) T[i] = T[nt - 1];  // pad: zero-length runs never pass
     const uint32_t parMask = darkParity ? 0xAu : 0x5u;     // lanes k, k+1, k+2, k+3 (k even)
     const v128_t nine = wasm_i32x4_splat(8), two = wasm_i32x4_splat(2);
+    auto inkNear = [](v128_t hi, v128_t lo, v128_t ref) {  // !inkOff: 3 ref <= 48 dist <= 5 ref
+      const v128_t d = wasm_i32x4_sub(hi, lo), d48 = wasm_i32x4_shl(wasm_i32x4_add(wasm_i32x4_shl(d, 1), d), 4);
+      const v128_t r4 = wasm_i32x4_shl(ref, 2);
+      return wasm_v128_and(wasm_i32x4_ge(d48, wasm_i32x4_sub(r4, ref)), wasm_i32x4_le(d48, wasm_i32x4_add(r4, ref)));
+    };
     for (; k + 1 < nt; k += 4) {
       const v128_t tA = wasm_v128_load(T + k - 4), tB = wasm_v128_load(T + k - 3), tC = wasm_v128_load(T + k - 2);
       const v128_t tD = wasm_v128_load(T + k - 1), tE = wasm_v128_load(T + k), tF = wasm_v128_load(T + k + 1);
@@ -328,13 +380,19 @@ void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int
         return wasm_v128_and(wasm_i32x4_gt(v, wasm_i32x4_sub(nl, wasm_i32x4_splat(1))), wasm_i32x4_lt(v, wasm_i32x4_add(l, wasm_i32x4_splat(1))));
       };
       v128_t ok = wasm_i32x4_gt(tot, nine);
-      ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tB, tA), t2), lim, nlim));
-      ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tC, tB), t2), lim, nlim));
-      ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tE, tD), t2), lim, nlim));
-      ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tF, tE), t2), lim, nlim));
-      const v128_t lim3 = wasm_i32x4_add(wasm_i32x4_add(lim, lim), lim);
-      ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tD, tC), wasm_i32x4_add(wasm_i32x4_add(t2, t2), t2)), lim3,
-                                    wasm_i32x4_neg(lim3)));
+      if (ink) {
+        const v128_t s2 = wasm_i32x4_shl(wasm_i32x4_add(tot, wasm_i32x4_sub(tE, tB)), 1), s4 = wasm_i32x4_shl(s2, 1);
+        ok = wasm_v128_and(ok, wasm_v128_and(wasm_v128_and(inkNear(tC, tA, s2), inkNear(tF, tD, s2)),
+                                             wasm_v128_and(inkNear(tD, tB, s4), inkNear(tE, tC, s4))));
+      } else {
+        ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tB, tA), t2), lim, nlim));
+        ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tC, tB), t2), lim, nlim));
+        ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tE, tD), t2), lim, nlim));
+        ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tF, tE), t2), lim, nlim));
+        const v128_t lim3 = wasm_i32x4_add(wasm_i32x4_add(lim, lim), lim);
+        ok = wasm_v128_and(ok, within(wasm_i32x4_sub(r14(tD, tC), wasm_i32x4_add(wasm_i32x4_add(t2, t2), t2)), lim3,
+                                      wasm_i32x4_neg(lim3)));
+      }
       uint32_t bits = static_cast<uint32_t>(wasm_i32x4_bitmask(ok)) & parMask;
       while (bits) {
         const int kk = k + __builtin_ctz(bits);
@@ -349,8 +407,8 @@ void scanRegionBin(const uint8_t* bin, int w, int h, int x0, int y0, int x1, int
       if (tot < 9) continue;
       const int t2 = 2 * tot, lim = tot + 2;
       auto bad = [&](int d, int ref, int l) { return std::abs(14 * d - ref) > l; };
-      if (bad(T[k - 3] - T[k - 4], t2, lim) || bad(T[k - 2] - T[k - 3], t2, lim) || bad(T[k] - T[k - 1], t2, lim) ||
-          bad(T[k + 1] - T[k], t2, lim) || bad(T[k - 1] - T[k - 2], 3 * t2, 3 * lim))
+      if (!ink && (bad(T[k - 3] - T[k - 4], t2, lim) || bad(T[k - 2] - T[k - 3], t2, lim) || bad(T[k] - T[k - 1], t2, lim) ||
+          bad(T[k + 1] - T[k], t2, lim) || bad(T[k - 1] - T[k - 2], 3 * t2, 3 * lim)))
         continue;
       handle(k, nt, y);
     }
@@ -902,7 +960,8 @@ static void binarizeFast(const ImageView& img, uint8_t* base, const Layout& L, u
   binarizeFastT<true>(img, base, L, bin);
 }
 
-bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, float radiusMod, FinderHit* out) {
+bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, float radiusMod, FinderHit* out,
+                    bool thinInk) {
   if (moduleEst <= 0) return false;
   const float half = (radiusMod + 4.5f) * moduleEst + 2;
   const int x0 = std::max(0, static_cast<int>(px - half)), x1 = std::min(img.w, static_cast<int>(px + half) + 1);
@@ -931,6 +990,7 @@ bool findFinderNear(const ImageView& img, float px, float py, float moduleEst, f
     Clusters cl;
     cl.offCentreRetry = pass >= 1;
     cl.openEnd = pass == 2;
+    cl.ink = pass == 2 && thinInk;
     scanRegion(dark, img.w, img.h, x0, y0, x1, y1, 1, cl);
     mergeClusters(cl);
     int best = -1;
@@ -993,6 +1053,45 @@ static int findFindersImpl(const ImageView& img, uint8_t* base, const Layout& L,
     ++n;
   }
   return n;
+}
+
+// Second look at the binary image of findFindersImpl when its hits form no triple; appends to hits[nh), at most
+// maxHits in all, returns the new count. First the whole image with ratioInk. Then, from *nWhole on, finders cut by
+// the label edge (their outer ring runs into the dark background): one outer run may stay open, only around solid hits,
+// the code's other finders. cold: built for size, the scans it calls are not.
+__attribute__((cold)) static int findOddFinders(const ImageView& img, const uint8_t* bin, FinderHit* hits, int nh, int maxHits, int* nWhole) {
+  auto append = [&](const Clusters& cl, float mLo, float mHi) {
+    for (int k = 0; k < cl.n && nh < maxHits; ++k) {
+      const Cluster& c = cl.c[k];
+      if (c.count < std::max(3.0f, kSolidRows * c.module) || c.module < mLo || c.module > mHi) continue;
+      bool dup = false;
+      for (int j = 0; j < nh; ++j) dup |= std::hypot(hits[j].x - c.x, hits[j].y - c.y) < 1.5f * c.module;
+      if (!dup) hits[nh++] = {c.x, c.y, c.module, c.count};
+    }
+  };
+  Clusters cl;
+  cl.ink = true;
+  cl.rowStepHint = 2;
+  scanRegionBin(bin, img.w, img.h, 0, 0, img.w, img.h, 2, cl, true);
+  mergeClusters(cl);
+  append(cl, 0, 1e9f);
+  *nWhole = nh;
+  int seeds = 0;
+  for (int i = 0; i < *nWhole && seeds < kCutSeeds; ++i) {
+    const FinderHit f = hits[i];
+    if (f.count < kSolidRows * f.module || f.module > kCutMaxModule) continue;
+    ++seeds;
+    const float reach = kCutReach * f.module;
+    cl.n = 0;
+    cl.rowStepHint = 1;
+    cl.openEnd = true;
+    scanRegionBin(bin, img.w, img.h, std::max(0, static_cast<int>(f.x - reach)),
+               std::max(0, static_cast<int>(f.y - reach)), std::min(img.w, static_cast<int>(f.x + reach)),
+               std::min(img.h, static_cast<int>(f.y + reach)), 1, cl);
+    mergeClusters(cl);
+    append(cl, f.module / 1.5f, f.module * 1.5f);
+  }
+  return nh;
 }
 
 }  // namespace qr
@@ -1135,9 +1234,10 @@ constexpr float kEarlyTriple = 0.55f;  // groupHits triple score for the level-1
 constexpr float kTwoFinderScore = 0.8f;
 
 // Triples (timing-verified) + 2-finder candidates from the merged finder hits. *bestTriple = best
-// triple score (geo * support), -1 if none.
-static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, int nh, Candidate* out, int maxOut,
-                     float* bestTriple) {
+// triple score (geo * support), -1 if none. Hits from nNominal on are weaker (findOddFinders): a pair
+// with one needs a cleaner timing pattern. From nWhole on they are cut finders, not paired with each other.
+__attribute__((cold)) static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, int nh, Candidate* out, int maxOut,
+                     float* bestTriple, int nNominal = 99, int nWhole = 99) {
   constexpr int kMaxHits = 24;
   const float s = scaleToFull;
 
@@ -1246,9 +1346,10 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
 
   // 2 finders + inferred third
   for (int i = 0; i < nh && n < maxOut; ++i) {
-    if (used[i]) continue;
+    if (used[i] || i >= nWhole) continue;
     for (int j = i + 1; j < nh && n < maxOut; ++j) {
       if (used[j]) continue;
+      const float minAlt = j >= nNominal ? qr::kOddPairTiming : 0.75f;
       const FinderHit& A = hits[i];
       const FinderHit& B = hits[j];
       if (std::max(A.module, B.module) > 1.5f * std::min(A.module, B.module)) continue;
@@ -1273,7 +1374,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
           const float ka = 3.0f * A.module * rc / d * sideSign, kb = 3.0f * B.module * rc / d * sideSign;
           const PointF ta{A.x + perp.x * ka, A.y + perp.y * ka}, tb{B.x + perp.x * kb, B.y + perp.y * kb};
           const float alt = timingScore(img, ta, tb, A.module * rc, B.module * rc, dimSide, nullptr, true);
-          if (alt < 0.75f) continue;
+          if (alt < minAlt) continue;
           for (int who = 0; who < 2; ++who) {
             // who=0: A is TL (third below A), who=1: B is TL (third below B)
             const PointF tl = who == 0 ? PointF{A.x, A.y} : PointF{B.x, B.y};
@@ -1318,7 +1419,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
           const PointF ta{trp.x + (blp.x - tl.x) * k, trp.y + (blp.y - tl.y) * k};
           const PointF tb{tl.x + (blp.x - tl.x) * k, tl.y + (blp.y - tl.y) * k};
           const float alt = timingScore(img, ta, tb, mDiag, mDiag, dimDiag, nullptr, true);
-          if (alt < 0.75f) continue;
+          if (alt < minAlt) continue;
           Candidate c;
           quadFromFinders(tl, trp, blp, dimDiag, s, &c.quad);
           const float sc = kTwoFinderScore * alt;
@@ -1341,7 +1442,7 @@ static int groupHits(const ImageView& img, float scaleToFull, FinderHit* hits, i
 }
 
 int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxOut, uint8_t* scratch,
-               size_t scratchBytes, int rowMode) {
+               size_t scratchBytes, int rowMode, bool thinInk) {
   if (!img.data || img.w < 21 || img.h < 21 || maxOut <= 0 || !scratch) return 0;
   const Layout L = layoutFor(img.w, img.h);
   uint8_t* base = reinterpret_cast<uint8_t*>((reinterpret_cast<uintptr_t>(scratch) + 63) & ~uintptr_t(63));
@@ -1371,7 +1472,7 @@ int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxO
     uint8_t* half = base + L.half;
     const ImageView hv{half, hw, hh, hw};
     downsample2x(img, hv);  // (sum of 4 + 2) >> 2, SIMD
-    const Layout L1 = layoutFor(hw, hh);  // fits inside level 0's buffers (before L.half)
+    const Layout L1 = layoutFor(hw, hh);  // fits inside level 0's integral image: L.bin survives
     FinderHit h1[12];
     const int n1 = qr::findFindersImpl(hv, base, L1, h1, 12, (rm & 2) ? 2 : 1, (rm & 2) != 0);
     for (int i = 0; i < n1; ++i) {
@@ -1394,7 +1495,13 @@ int localizeQR(const ImageView& img, float scaleToFull, Candidate* out, int maxO
     for (int i = 0; i < nh; ++i) std::printf("  hit %.1f,%.1f m=%.2f n=%d\n", hits[i].x, hits[i].y, hits[i].module, hits[i].count);
   if (qr::g_stageMask & 4) return 0;
   float best = -1;
-  return groupHits(img, scaleToFull, hits, nh, out, maxOut, &best);
+  int n = groupHits(img, scaleToFull, hits, nh, out, maxOut, &best);
+  if (thinInk && best < 0) {
+    int nWhole = nh;
+    const int nAll = qr::findOddFinders(img, base + L.bin, hits, nh, kMaxHits, &nWhole);
+    if (nAll > nh) n = groupHits(img, scaleToFull, hits, nAll, out, maxOut, &best, nh, nWhole);
+  }
+  return n;
 }
 
 int localizeQRInRois(const ImageView& img, float scaleToFull, const Candidate* rois, int nRois, Candidate* out,

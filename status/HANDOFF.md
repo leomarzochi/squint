@@ -1,6 +1,6 @@
 # Session handoff (read this first in a new session)
 
-Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 128" and "Wrinkled QR"). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
+Last updated: 2026-12-31 (newest facts are under "QR on foil"). Coordinator notes for resuming the Squint work. Per-agent detail is in status/<letter>.md (S1-S10 are the newest).
 
 ## Where things stand
 - **Repo:** github.com/leomarzochi/squint (private), branch main, code state = 6235bdb (CI green on it: native, wasm, js, first run). Release 0.3.0 (code ead5a3e) plus: squint rename (names/comments only), version strings 0.3.0 (`se_version()`, `WORKER_VERSION`, 32976ec), `test_api` live reads de-flaked (150 ms budget, 8 frames, 500 ms post-cooldown read), `test_pipeline` 5 ms budget now best of 3 attempts (gates: second-worst cpu <= 6.5, worst <= 8.5, wall median <= 5.5, p90 <= 6.5; one frame in ~40 really overruns to ~7.4 ms in a non-interruptible decode step). CI has three jobs (native with clang, wasm, js). The wasm job prints a harmless emsdk cache 400 warning.
@@ -56,7 +56,20 @@ Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 
 - p95 vs f25461c on a quiet Mac, interleaved: all suspicious buckets within +2 %, most faster.
 - gz: simd-st 275,990 / scalar 261,739 / mt 282,855 (budget 286,720). js 114 passed, wrapper 31.5 KB, 0 WASM warnings.
 - Not checked: heat / battery on phone (more CPU while failing), 720p soak, scripts/ci.sh in full.
-- Next: QR on foil. Extra reads only through the ~28 ms deblur + re-find step at confidence 0.19: needs another idea.
+
+## QR on foil + short-code false reads (2026-12-31)
+- Causes: thin ink (dark ring ~0.55 module) fails 1:1:3:1:1; label cut at the finders; mesh blocked by glare elsewhere in the frame.
+- Fix, live only: `findOddFinders` + `thinInk` (phase 6 and `findFinderNear`), mesh gate on the code only (`glareOnCode`).
+- First read, 33 ms, this Mac, 48-49 starts, median / max: foil 1119 / 2621 (16 of 48 never) -> 276 / 777 (0 never), new wrinkled QR 277 / 1766 -> 83 / 1477, worn 274 -> 273, clean 10 -> 11, pen 62 -> 65, wrinkled 12 -> 11. 0 wrong.
+- Tried, dropped (no gain): full-resolution finder (~3 ms / frame), whole-frame retry on candidates without format info, combining frames.
+- False reads fixed, both old, codes of <= 4 symbols: seed 777 clip 1341 (full-height lines counted as independent), seed 77 clip 389 (model fit with bad ends: `kTmplEnds`). More agreeing lines do not help: all make the same wrong fit. Long defocused codes have bad ends too, so only N <= 4.
+- Suites vs previous: still 1700 = 1700, live 1630 -> 1631, zxing 155 / 144 same, 0 false.
+- Speed: wall-clock p95 on this Mac has ~10 % noise by run order. Use instructions retired (`/usr/bin/time -l`): 0..+4.6 % on 11 buckets.
+- `cold` on `groupHits` / `findOddFinders` = built for size; simd-mt is only ~400 B under the budget. Next feature must cut something first.
+- ctest 13/13, WASM 14/14, js 114. gz: simd-st 277,053 / scalar 262,787 / mt 284,083 (budget 286,720).
+- Soak: 640x360 50k x seeds 77, 777, 20261208, 1 and 1280x720 20k x seeds 77, 20261208: 0 false.
+- Not checked: phone, WASM timing on clips, a second foil clip, battery.
+- Next: blurred foil frames; finder scratch at 1080p.
 
 
 ## Open items (priority order)

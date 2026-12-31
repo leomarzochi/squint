@@ -160,6 +160,7 @@ constexpr float kAltGap = 0.5f;      // cost gap above the position's best that 
 constexpr int kMaxSoftEdits = 2;     // max alternatives + merges in a soft (non-strict) full read
 constexpr float kSoftMargin = 0.8f;  // min per-symbol margin of a soft full read
 constexpr float kVoteMargin = 0.5f;  // min per-symbol margin for a partial-read vote
+constexpr float kTmplEnds = 4.0f;     // start / stop windows of a short model-based read: at most this times the symbols' residual
 constexpr float kTmplMargin = 25.0f;  // model-based reads: min residual gain (in noise variances) over the runner-up
 constexpr float kStopUnitTol = 0.15f;  // stitch: stop-anchor unit vs start-anchor unit (relative)
 
@@ -1320,6 +1321,10 @@ SE_NOINLINE bool templateDecode(const float* y, const uint8_t* m, int n, const f
   for (int i = 1; i <= N; ++i) sseTot += S.sseBest[i], cntTot += S.cntW[i];
   const float resVar = cntTot ? float(sseTot / cntTot) : 0.f;
   const float varEff = std::max(noise * noise, resVar);
+  // Short code whose symbols fit but whose ends do not: a wrong fit that passes the checksum by chance (blurred
+  // bad-checksum fake, soak seed 77 clip 389: 5-10, real codes of 1.2 px modules: 0.7-1.8). All lines make the same wrong fit,
+  // so more of them prove nothing. Long defocused codes also have poor ends (l1_defocus.pgm)
+  if (N <= 4 && S.best > kTmplEnds * varEff) return true;
   out->minMargin = 1e30f;
   for (int i = 1; i <= N; ++i) {
     out->sym[i - 1] = uint8_t(seq[i]);
@@ -2251,9 +2256,12 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       int methods = 0;
       for (int j = 0; j < nRec; ++j) {
         if (!softOk(recs[j]) || !sameCodes(recs[i], recs[j])) continue;
-        lines |= 1u << recs[j].line;
+        // full-height lines average the same pixels: on a short code they are not two independent reads (soak seed 777
+        // clip 1341: a stop-less fake of 4 symbols, last bars + quiet zone taken for the stop)
+        const uint32_t bit = recs[i].nSym <= 4 ? structBit(recs[j]) : 1u << recs[j].line;
+        lines |= bit;
         methods |= 1 << (recs[j].est & 1);
-        if (recs[j].minMargin >= kSoftMargin) linesConf |= 1u << recs[j].line;
+        if (recs[j].minMargin >= kSoftMargin) linesConf |= bit;
       }
       const bool ok = (methods == 3 && __builtin_popcount(lines) >= 2) || __builtin_popcount(linesConf) >= 2;
       const float score = float(__builtin_popcount(lines)) - 0.01f * recs[i].cost;

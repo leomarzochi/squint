@@ -42,3 +42,10 @@ Rubbed-off ink: a crease leaves a thin line brighter than the paper. On mesh gri
 such a line is judged by its 9 darkest of 25 samples, at half confidence. `QrSoftCodewords` holds the clearest grid of a
 call (mean codeword confidence, `quality`); `QrFusionAccumulator` weights grids by `quality` squared, takes a better grid
 of the same frame, and gives way to a different format after 3 frames in a row.
+
+Thin ink and cut labels (foil), live only: `localizeQR(thinInk)` is the pipeline's last whole-frame look. When the
+nominal 1:1:3:1:1 scan forms no triple, `findOddFinders` scans the same binary image again, first with `ratioInk`: ink
+that prints too thin or too bold moves both edges of a dark run, so the distances between like edges stay 2:4:4:2. Then,
+within 40 modules of the best hits, with one outer ring open (the label is cut at the finder and the ring runs into a
+dark background). A hit needs 2.2 rows per module. `QrOptions::thinInk` does the same in the last `findFinderNear` pass.
+The pipeline also allows the warp mesh when the code itself is free of saturated pixels (foil shines around it).

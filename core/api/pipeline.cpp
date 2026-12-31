@@ -86,6 +86,7 @@ constexpr int kPrepMinAnchored = 4;        // L0 partial this long: a real 1D co
 constexpr float kLateBlurSharp = 0.6f;     // from here on, the Code 128 blur stage goes after the contrast steps
 constexpr int kLateBlurLevel = 3;
 constexpr int kNearReadSymbols = 6;        // Code 128 partial of the last frame that puts its track first
+constexpr int kMeshMaxGlare = 200;         // warp mesh in live: at most 1/200 of the code's pixels saturated
 constexpr float kDeblurSharp = 0.45f;      // below: deblur always
 constexpr float kQ6MotionSharp = 0.7f;     // QR, up to here: noise hides the blur, deblur if the crop shows a clear motion PSF
 constexpr float kQ6MotionMinLen = 5.f;
@@ -207,7 +208,19 @@ DecodeResult runC128(Ctx& x, const ImageView& img, const Candidate& c, int level
   return r;
 }
 
-// The warp mesh (~8 ms per fit) runs at most once per item per frame, and not on a frame with saturated
+// Saturated pixels on the candidate itself: foil shines all around a code that is clean.
+bool glareOnCode(const ImageView& img, const Quad& q) {
+  float x0, y0, x1, y1;
+  quadBounds(q, &x0, &y0, &x1, &y1);
+  const int ax = clampi(static_cast<int>(x0), 0, img.w), bx = clampi(static_cast<int>(x1), ax, img.w);
+  const int ay = clampi(static_cast<int>(y0), 0, img.h), by = clampi(static_cast<int>(y1), ay, img.h);
+  int n = 0, sat = 0;
+  for (int y = ay; y < by; y += 2)
+    for (int k = ax; k < bx; k += 2) ++n, sat += img.at(k, y) >= 245;
+  return sat * kMeshMaxGlare > n;
+}
+
+// The warp mesh (~8 ms per fit) runs at most once per item per frame, and not on a code with saturated
 // pixels in live (glare-small p95, status/Y.md). Stills of camera-sized frames (> 960 px) keep it under
 // glare: glare plus a wrinkled label needs it (Glare_plus_wrinkle 0 -> 33/61). Small glare stills skip it
 // (quick glare-large p95 +7..12 %, flat synthetic glare gains nothing; status/S9.md).
@@ -215,8 +228,10 @@ DecodeResult runQr(Ctx& x, Item& it, const ImageView& img, const Candidate& c, i
                    bool autoGlare, QrSoftCodewords* soft) {
   QrOptions o;
   o.effort = effort;
+  const bool rawLive = !x.still && soft && !it.fromMl;  // the extra foil work: not on preprocessed crops, not on ML boxes
+  o.thinInk = rawLive;
   const bool meshUnderGlare = x.still && std::max(x.frame.w, x.frame.h) > 960;
-  o.allowMesh = !it.qrMeshTried && (meshUnderGlare || x.st.saturatedRatio < 0.0005f);
+  o.allowMesh = !it.qrMeshTried && (meshUnderGlare || x.st.saturatedRatio < 0.0005f || (rawLive && effort > 0 && !glareOnCode(img, c.quad)));
   o.meshRan = &it.qrMeshTried;
   o.autoGlare = autoGlare;
   // still images: erasure retries may use one more parity symbol (2e + E <= ec - 2). glare-large /
@@ -1078,8 +1093,8 @@ int localizeFallback(Ctx& x, CandSet* out, bool do1d, bool doQr) {
   return out->n;
 }
 
-// QR finder on `img` (a view of the frame or of the localizer image), merged into `out`.
-void findQr(Ctx& x, CandSet* out, const ImageView& img, float scale, float offX, float offY) {
+// QR finder on `img` (a view of the frame or of the localizer image), merged into `out`. thinInk: see localizeQR.
+void findQr(Ctx& x, CandSet* out, const ImageView& img, float scale, float offX, float offY, bool thinInk = false) {
   se_engine* e = x.e;
   const double kpx = img.w * static_cast<double>(img.h) / 1000.0;
   if (e->sched.hasDeadline() && !e->sched.canAfford(e->cost.estimate(Stage::LocQr, kpx))) return;
@@ -1089,7 +1104,7 @@ void findQr(Ctx& x, CandSet* out, const ImageView& img, float scale, float offX,
   if (!scr) return;
   Candidate tmp[6];
   const double t0 = schedNowMs();
-  const int n = localizeQR(img, scale, tmp, 6, scr, bytes);
+  const int n = localizeQR(img, scale, tmp, 6, scr, bytes, -1, thinInk);
   e->cost.update(Stage::LocQr, schedNowMs() - t0, kpx);
   for (int i = 0; i < n; ++i) {
     Candidate c = tmp[i];
@@ -1107,7 +1122,7 @@ void findQr(Ctx& x, CandSet* out, const ImageView& img, float scale, float offX,
 // 6 = QR finder on the whole localizer image.
 int localize(Ctx& x, CandSet* out, int phase) {
   if (phase == 6) {
-    findQr(x, out, x.loc, x.locScale, 0, 0);
+    findQr(x, out, x.loc, x.locScale, 0, 0, true);
     return out->n;
   }
   if (phase >= 3) return localizeFallback(x, out, phase != 5, phase != 4);
