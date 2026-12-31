@@ -25,6 +25,8 @@ Browser scanners do well on sharp, well-lit codes. Real camera frames are often 
 
 **Good fit if** you scan QR codes or Code 128 labels from a phone camera and your frames are often imperfect. **Not a fit if** you need other symbologies (EAN, Data Matrix, PDF417, ...) or several codes per frame: v1 reads QR and Code 128, one code at a time ([scope](docs/00-v1-scope.md)).
 
+**[Try the live demo](https://leomarzochi.github.io/squint/)** on a phone or laptop with a camera. Everything runs in the browser; no image leaves the device.
+
 **Status: pre-1.0** (wrapper version 0.3.0, see [CHANGELOG.md](CHANGELOG.md)). `@leomarzochi/squint` is **not published on npm yet** (`npm view` returns 404 on 2026-12-30), so build from source. Nothing has been verified on a real phone fleet yet.
 
 ## Features
