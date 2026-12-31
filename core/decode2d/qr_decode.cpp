@@ -395,7 +395,7 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
     if (best < 1 && opt.effort < 2) nrot = 1;  // no finder found: only the candidate's own orientation
   }
 
-  float bestFmtQuality = -1;
+  float bestQuality = -1;
   int meshHyp = 0;  // (orientation, version) hypotheses that ran the mesh fallback (cost cap: 1 per call)
   for (int h = 0; h < nrot; ++h) {
     const int r = rot[h];
@@ -581,16 +581,19 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
           if (qr::g_debug) std::printf("  version info -> %d\n", vi2);
           if (vi2 && vi2 != v && !triedV[vi2]) { v = vi2; continue; }
         }
-        const bool wantSoft = softOut && v <= kQrFusionMaxVersion && fr.quality > bestFmtQuality;
-        extractCodewords(g, v, fr.mask, S, wantSoft ? softOut->bits : nullptr, kQrFusionMaxCodewords);
-        if (wantSoft) {
-          bestFmtQuality = fr.quality;
+        extractCodewords(g, v, fr.mask, S, nullptr, 0);
+        float quality = 0;
+        for (int k = 0; k < qr::totalCodewords(v); ++k) quality += S.erased[k] ? 0 : S.conf[k];
+        quality /= 255.0f * qr::totalCodewords(v);
+        if (softOut && v <= kQrFusionMaxVersion && quality > bestQuality) {
+          extractCodewords(g, v, fr.mask, S, softOut->bits, kQrFusionMaxCodewords);
+          bestQuality = quality;
           softOut->version = v;
           softOut->ecLevel = fr.ec;
           softOut->mask = fr.mask;
           softOut->mirrored = mir;
           softOut->numCodewords = qr::totalCodewords(v);
-          softOut->formatQuality = fr.quality;
+          softOut->quality = quality;
           std::memcpy(softOut->erased, S.erased, softOut->numCodewords);
           quadFromGrid(grid, mir, &softOut->quad);
         }
@@ -639,34 +642,38 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& cand, const QrOpt
 void QrFusionAccumulator::reset() {
   version_ = 0;
   ecLevel_ = mask_ = -1;
-  n_ = frames_ = 0;
+  n_ = frames_ = rivals_ = weight_ = 0;
   mirrored_ = false;
   std::memset(sum_, 0, sizeof sum_);
   std::memset(cnt_, 0, sizeof cnt_);
 }
 
-bool QrFusionAccumulator::add(const QrSoftCodewords& f) {
+bool QrFusionAccumulator::add(const QrSoftCodewords& f, bool newFrame) {
   if (f.version < 1 || f.version > kQrFusionMaxVersion || f.ecLevel < 0 || f.mask < 0) return false;
   if (frames_ == 0 || f.version != version_ || f.ecLevel != ecLevel_ || f.mask != mask_) {
-    if (frames_ > 1) return false;
+    if (frames_ > 1 && (rivals_ += newFrame) < kRivalFrames) return false;
     reset();
+    newFrame = true;
     version_ = f.version;
     ecLevel_ = f.ecLevel;
     mask_ = f.mask;
     n_ = f.numCodewords;
   }
+  rivals_ = 0;
   mirrored_ = f.mirrored;
   quad_ = f.quad;
+  const int w = std::clamp(static_cast<int>(f.quality * f.quality * 64.0f + 0.5f), 1, 32);
+  weight_ += w;
   for (int k = 0; k < n_; ++k) {
     if (f.erased[k]) continue;
     if (cnt_[k] == 255) continue;
     ++cnt_[k];
     for (int b = 0; b < 8; ++b) {
-      const int v = sum_[k * 8 + b] + f.bits[k * 8 + b];
+      const int v = sum_[k * 8 + b] + w * f.bits[k * 8 + b];
       sum_[k * 8 + b] = static_cast<int16_t>(std::clamp(v, -32000, 32000));
     }
   }
-  ++frames_;
+  frames_ += newFrame;
   return true;
 }
 
@@ -680,7 +687,7 @@ DecodeResult QrFusionAccumulator::tryDecode(const QrOptions& opt) const {
     for (int b = 0; b < 8; ++b) {
       const int s = sum_[k * 8 + b];
       byte = static_cast<uint8_t>(byte << 1 | (s > 0 ? 1 : 0));
-      c = std::min(c, std::abs(s) * 2 / std::max(1, static_cast<int>(frames_)));
+      c = std::min(c, std::abs(s) * 2 / weight_);
     }
     raw[k] = byte;
     conf[k] = static_cast<uint8_t>(std::min(c, 255));

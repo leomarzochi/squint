@@ -82,18 +82,18 @@ Measured on 2026-12-30 on one Intel i7 Mac (native build for read rates, `main` 
 
 | What | Result | Source / conditions |
 |---|---|---|
-| Engine WASM, gzip | simd-st **275,057 B**, scalar-st 260,615 B, simd-mt 281,684 B | `npm run size` budget is 280 KB each (was 398 KB for simd-st before the P8 size work) |
+| Engine WASM, gzip | simd-st **275,990 B**, scalar-st 261,739 B, simd-mt 282,855 B | `npm run size` budget is 280 KB each (was 398 KB for simd-st before the P8 size work) |
 | JS wrapper, gzip | about 31.5 KB (budget 35 KB) | `npm run size` |
-| Synthetic quick suite | 1701 of 1976 read as stills, 1633 read live (each still fed twice) | `bench/run.sh --suite quick`; generated hard frames, not real photos |
-| zxing-cpp test samples | 155 of 158 stills, 143 live | `bench/datasets/zxing-samples` |
-| False reads | 0 in 100,000 generated 640x360 frames without codes | `se-bench --soak-deterministic` |
+| Synthetic quick suite | 1700 of 1976 read as stills, 1630 read live (each still fed twice) | `bench/run.sh --suite quick`; generated hard frames, not real photos |
+| zxing-cpp test samples | 155 of 158 stills, 144 live | `bench/datasets/zxing-samples` |
+| False reads | 0 in 250,000 generated 640x360 frames without codes (5 seeds) | `se-bench --soak-deterministic` |
 
 Against vanilla zxing-cpp, the older scoreboard of 2026-12-08 ([bench/report/SCOREBOARD.md](bench/report/SCOREBOARD.md)) shows 81.8% vs 48.9% on the synthetic quick suite's hard buckets (stills, loaded machine, tree of that date), and 98.7% vs 92.4% on the zxing samples. It is not regenerated for the current tree. Synthetic frames favor what the pipeline was tuned for, so treat real-world rates as lower.
 
 ## Known limits
 
 - Only QR and Code 128, one code at a time.
-- Strong glare and foil often fail: 8 of 11 real hard clips (recorded on one phone) are not read. QR on foil also still fails often. A badly wrinkled QR clip that never read now reads in about 0.3 s median (one clip, desktop, live budget). Badly worn Code 128 now reads, but slowly: about 1 s median to the first read on the one such clip we have (desktop, live budget).
+- Strong glare and foil often fail: 8 of 11 real hard clips (recorded on one phone) are not read. QR on foil also still fails often. A badly wrinkled QR clip that never read now reads in about 0.3 s median (one clip, desktop, live budget). A badly worn Code 128 label reads in about 0.3 s median, up to 1.8 s (one clip, desktop, live budget).
 - Slow-phone numbers are simulated by scaling the clock, not measured on devices.
 - The false-read soak was not run at 1280x720 on the current build.
 - The `simd-mt` and `scalar-st` builds are tested less than `simd-st`.

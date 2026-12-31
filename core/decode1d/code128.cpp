@@ -2292,6 +2292,14 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       if (info) info->acceptPath = 3;
     }
   }
+  // >= 2 scanlines saw a complete start .. stop structure of another length than N, and its checksum failed: N counts the
+  // stop pattern as one more symbol (or drops one), and a longer code passes the checksum by chance (soak seed 1 clip 1597)
+  auto lengthContradicted = [&](int o, int N) {
+    uint32_t same = 0, other = 0;
+    for (int i = 0; i < nRec; ++i)
+      if (recs[i].orient == o && recs[i].ckN > 0) (recs[i].ckN == N ? same : other) |= structBit(recs[i]);
+    return __builtin_popcount(other) >= 2 && __builtin_popcount(other) > __builtin_popcount(same);
+  };
   // stitching by per-position voting
   if (!accepted && opt.stitch) {
     for (int o = 1; o >= -1 && !accepted; o -= 2) {
@@ -2373,7 +2381,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
       if (detail::g_code128Debug) std::printf(" stitch o=%d N=%d ns=%d nE=%d full=%d\n", o, N, ns, nE, nFromFull);
       // N >= 3: a 1-data-symbol checksum is trivial (start A: check == data), a repeated symbol on a
       // texture passes it (soak default seed clip 1295 f13 read "\x10": codes 103 80 80)
-      if (N < 3 || N > kC128MaxSymbols) continue;
+      if (N < 3 || N > kC128MaxSymbols || lengthContradicted(o, N)) continue;
       std::memset(votes, 0, sizeof(float) * size_t(N + 1) * 103);
       int startVotes[3] = {0, 0, 0};
       for (int i = 0; i < nRec; ++i) {
@@ -2531,7 +2539,7 @@ DecodeResult decodeCode128(const ImageView& frame, const Candidate& cand, const 
             const float unit = 0.5f * (uS / nS + uE / nE2);
             const float modules = (wE / nE2 - wS / nS) / unit;
             const int N = int(std::lround((modules - 13.f) / 11.f)) - 1;
-            if (N >= 3 && N <= kC128AccPos && A.nHist[N] < 255) ++A.nHist[N];  // N >= 3 as in the stitch
+            if (N >= 3 && N <= kC128AccPos && A.nHist[N] < 255 && !lengthContradicted(o, N)) ++A.nHist[N];  // N >= 3 as in the stitch
             if (detail::g_code128Debug) std::printf(" accN o=%d nS=%d nE=%d wS=%.1f wE=%.1f unit=%.2f N=%d\n", o, nS, nE2, wS / nS, wE / nE2, unit, N);
           } else {
             // no anchor geometry: N from complete structures whose checksum failed (most scanlines)

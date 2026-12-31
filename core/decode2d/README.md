@@ -37,3 +37,8 @@ only), and mesh nodes within 4 modules of a finder centre stay pinned to that fi
 (`kMeshFirstPx`) the mesh runs before the re-sample variants; `planarVariants` always runs after it, so flat
 blurred codes keep their retries. The pipeline (`findQr`, localize phase 6) also runs the finder on the whole
 half-size frame in live mode when level 0 gave no finder-backed QR and nothing read. Frames where nothing reads pay for it.
+
+Rubbed-off ink: a crease leaves a thin line brighter than the paper. On mesh grids, a light-looking module crossed by
+such a line is judged by its 9 darkest of 25 samples, at half confidence. `QrSoftCodewords` holds the clearest grid of a
+call (mean codeword confidence, `quality`); `QrFusionAccumulator` weights grids by `quality` squared, takes a better grid
+of the same frame, and gives way to a different format after 3 frames in a row.

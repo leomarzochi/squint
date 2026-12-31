@@ -470,7 +470,9 @@ TEST_CASE("qr mesh: synthetic curvature reads at least as well with the mesh, no
 
 // A crease beside the top-right finder swallows paper there: the grid jumps by over a module next to a finder that is
 // itself flat. The mesh must hold on to the finder instead of smearing the jump over it (real wrinkled label).
-TEST_CASE("qr mesh: crease beside a finder") {
+namespace {
+// Reads out of 24. rubbed: the ink is also rubbed off along thin curved lines, brighter than the paper.
+int creasedReads(bool rubbed) {
   int ok = 0, total = 0;
   for (int k = 0; k < 24; ++k) {
     QrSymbol sym;
@@ -490,7 +492,13 @@ TEST_CASE("qr mesh: crease beside a finder") {
           const int c = static_cast<int>(std::floor(u)), r = static_cast<int>(std::floor(v));
           s += r >= 0 && c >= 0 && r < sym.dim && c < sym.dim && sym.dark(r, c) ? 50.f : 200.f;
         }
-        y8[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(s / 4);
+        s /= 4;
+        if (rubbed)
+          for (int l = 0; l < 2; ++l) {
+            const float at2 = 90.f + 55.f * l + 2.f * k + 25.f * std::sin(0.02f * x + l);
+            s += (250.f - s) * std::clamp(2.6f - std::fabs(y - at2), 0.0f, 1.0f);
+          }
+        y8[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(s);
       }
     const ImageView v{y8.data(), W, H, W};
     Candidate c[8];
@@ -507,7 +515,55 @@ TEST_CASE("qr mesh: crease beside a finder") {
     }
   }
   MESSAGE("creased reads " << ok << "/" << total);
-  CHECK(ok >= 18);  // free finder nodes: 16
+  return ok;
+}
+}  // namespace
+
+TEST_CASE("qr mesh: crease beside a finder") { CHECK(creasedReads(false) >= 18); }  // free finder nodes: 16
+
+TEST_CASE("qr mesh: ink rubbed off along creases") { CHECK(creasedReads(true) >= 5); }  // centre sampling only: 0
+
+// A flat grid of a bent code has the right format but noise as data; the mesh grid of a frame is mostly right.
+TEST_CASE("qr fusion: good grids outweigh noise, a wrong format does not lock the track") {
+  QrSymbol sym;
+  REQUIRE(encodeQR("fusion test", 0, 2, -1, &sym));
+  std::vector<uint8_t> y8(300 * 300, 200);
+  for (int y = 0; y < 200; ++y)
+    for (int x = 0; x < 200; ++x)
+      if (sym.dark(y / 8, x / 8)) y8[(y + 50) * 300 + x + 50] = 50;
+  const ImageView v{y8.data(), 300, 300, 300};
+  Candidate c[4];
+  REQUIRE(localizeQR(v, 1.0f, c, 4, scratch().data(), scratch().size()) > 0);
+  static QrSoftCodewords good, noise;
+  REQUIRE(decodeQR(v, c[0], QrOptions{}, nullptr, scratch().data(), scratch().size(), &good).status == Status::Ok);
+  REQUIRE(good.quality > 0.5f);
+  static QrFusionAccumulator acc;
+  acc.reset();
+  std::mt19937 rng(3);
+  auto randomBits = [&] {
+    noise = good;
+    noise.quality = 0.15f;
+    for (int k = 0; k < noise.numCodewords * 8; ++k) noise.bits[k] = static_cast<int8_t>(static_cast<int>(rng() % 255) - 127);
+  };
+  for (int f = 0; f < 6; ++f) {
+    randomBits();
+    CHECK(acc.add(noise));
+  }
+  CHECK(acc.tryDecode(QrOptions{}).status != Status::Ok);
+  CHECK(acc.add(good, false));  // better grid of the same frame
+  CHECK(acc.frames() == 6);
+  CHECK(acc.tryDecode(QrOptions{}).status == Status::Ok);
+  // three frames of a wrong mask, then the right one
+  acc.reset();
+  for (int f = 0; f < 3; ++f) {
+    randomBits();
+    noise.mask = (good.mask + 1) % 8;
+    CHECK(acc.add(noise));
+  }
+  CHECK_FALSE(acc.add(good));
+  CHECK_FALSE(acc.add(good));
+  CHECK(acc.add(good));
+  CHECK(acc.tryDecode(QrOptions{}).status == Status::Ok);
 }
 
 // ---- live QR speed-ups (agent Q, status/Q.md) ----

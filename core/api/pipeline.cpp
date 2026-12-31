@@ -38,6 +38,7 @@ const char* const kStepName[kStepCount] = {"c128-raw",     "c128-blur",     "c12
 
 // Step lists per candidate kind, ordered by level (docs/04 §7).
 static const int8_t kSteps1D[] = {kC0Raw, kC2Stretch, kZxingRoi, kC1Blur, kC3Clahe, kC4Sauvola, kC5Upsample, kC6Deblur, kC7Temporal};
+static const int8_t kSteps1DSharp[] = {kC0Raw, kC2Stretch, kZxingRoi, kC3Clahe, kC4Sauvola, kC1Blur, kC5Upsample, kC6Deblur, kC7Temporal};
 static const int8_t kSteps2D[] = {kQ0Raw,       kQ1Effort1,   kQ2Stretch,   kZxingRoi,   kQMlQuad,  kQ3Clahe,
                                   kQ4Sauvola20, kQ4Sauvola34, kQ4Sauvola50, kQ5Upsample, kQ6Deblur, kQ7Temporal};
 
@@ -81,7 +82,9 @@ constexpr float kC5MaxModule = 2.0f;          // localizer estimate
 constexpr float kC5MaxMeasuredModule = 3.0f;  // L0 line-0 measurement (25th pct of element widths)
 constexpr float kQ5MaxModuleStill = 2.0f;
 // Live gates (reads / cost: status/RLive.md)
-constexpr int kPrepMinAnchored = 4;        // L0 partial this long: a real 1D code, stretch / CLAHE worth a try at any contrast
+constexpr int kPrepMinAnchored = 4;        // L0 partial this long: a real 1D code, CLAHE worth a try early and at any contrast
+constexpr float kLateBlurSharp = 0.6f;     // from here on, the Code 128 blur stage goes after the contrast steps
+constexpr int kLateBlurLevel = 3;
 constexpr int kNearReadSymbols = 6;        // Code 128 partial of the last frame that puts its track first
 constexpr float kDeblurSharp = 0.45f;      // below: deblur always
 constexpr float kQ6MotionSharp = 0.7f;     // QR, up to here: noise hides the blur, deblur if the crop shows a clear motion PSF
@@ -281,7 +284,7 @@ bool prepCrop(Ctx& x, const Item& it, Prep p, const Box& b, ImageView* out, floa
   switch (p) {
     case Prep::Stretch: {
       const int range = p98 - p2;
-      if (!x.still && it.c128Anchored < kPrepMinAnchored && range >= 80 && mean >= 60) return false;
+      if (!x.still && range >= 80 && mean >= 60) return false;  // normal contrast: a linear stretch changes nothing, CLAHE does
       if (range < 4) return false;
       ImageView dst = e->arena.allocImage(b.w, b.h);
       if (!dst.data) return false;
@@ -508,12 +511,14 @@ bool zxingRoi(Ctx& x, const Item& it, DecodeResult* r, uint32_t* flags) {
 
 // Adds this frame's soft codewords to the track's fusion accumulator and tries a fused decode.
 bool fuseQr(Ctx& x, Item& it, DecodeResult* r) {
-  if (it.track < 0 || it.qrSoftAdded || x.soft->version <= 0 || x.soft->version > kQrFusionMaxVersion) return false;
+  if (it.track < 0 || x.soft->version <= 0 || x.soft->version > kQrFusionMaxVersion) return false;
   Track& t = x.e->tracker.at(it.track);
-  if (t.fusedSeq == x.seq) return false;
-  it.qrSoftAdded = true;
+  // one grid per frame, plus each clearly better one a later step finds (the mesh, after the flat grid failed)
+  const bool newFrame = t.fusedSeq != x.seq;
+  if (!newFrame && x.soft->quality < 1.1f * t.fusedQuality) return false;
   t.fusedSeq = x.seq;
-  t.fusion.add(*x.soft);
+  t.fusedQuality = x.soft->quality;
+  t.fusion.add(*x.soft, newFrame);
   if (t.fusion.frames() < 2) return false;
   x.flags |= SE_PIPE_FUSION;
   QrOptions o;
@@ -836,16 +841,26 @@ int confirm(Ctx& x, const DecodeResult& r, int trackIdx, int level, int source, 
 }
 
 // ---- work queue ------------------------------------------------------------------------------
+// Sharp live frame: the heavy-blur stage waits for the contrast steps and for every QR's effort 1. It took 5-22 ms per
+// frame on the recorded clips (all sharp) without a read, and pushed the steps that do read past the budget.
+bool lateBlur(const Ctx& x) { return !x.still && x.sharp01 >= kLateBlurSharp; }
+
+int stepLevel(const Ctx& x, const Item& it, int step) {
+  if (step == kC1Blur && lateBlur(x)) return kLateBlurLevel;
+  if (step == kC3Clahe && !x.still && it.c128Anchored >= kPrepMinAnchored) return 1;  // worn label: reads right after level 0
+  return kStepLevel[step];
+}
+
 void pushItem(Ctx& x, int idx, int pos) {
   const Item& it = x.e->items[idx];
   if (pos >= it.nSteps) return;
-  x.queue.push({workPriority(it.cls, kStepLevel[it.steps[pos]], it.c.score), static_cast<int16_t>(idx), static_cast<int16_t>(pos)});
+  x.queue.push({workPriority(it.cls, stepLevel(x, it, it.steps[pos]), it.c.score), static_cast<int16_t>(idx), static_cast<int16_t>(pos)});
 }
 
-void buildSteps(Item& it) {
+void buildSteps(const Ctx& x, Item& it) {
   it.nSteps = 0;
   if (it.c.kind != CandidateKind::Matrix2D)
-    for (int8_t s : kSteps1D) it.steps[it.nSteps++] = s;
+    for (int8_t s : lateBlur(x) ? kSteps1DSharp : kSteps1D) it.steps[it.nSteps++] = s;
   if (it.c.kind != CandidateKind::Linear1D) {
     if (it.c.kind == CandidateKind::Unknown) {  // both kinds: keep level order
       int8_t merged[kMaxSteps];
@@ -1446,7 +1461,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
       it.track = ti;
       it.cls = 1;
       if (ti >= 0 && it.c.moduleEstimatePx <= 0) it.c.moduleEstimatePx = e->tracker.at(ti).moduleEstimatePx;
-      buildSteps(it);
+      buildSteps(x, it);
       it.fullQr = phase == 6 && !takesOver;
       if (it.fullQr) it.nSteps = 2;  // raw + effort 1: the preprocessing steps on look-alikes tripled the p95 of empty frames
       int start = 0;
@@ -1485,7 +1500,7 @@ int run(se_engine* e, const ImageView& frame, int ox, int oy, double tsMs, doubl
         it.track = k;
         it.cls = 1;
         have2d |= t.kind != CandidateKind::Linear1D && !t.fromMl;
-        buildSteps(it);
+        buildSteps(x, it);
         pushItem(x, slot, 0);
         ++taken;
       }

@@ -7,7 +7,7 @@ cascade levels, then score), `Adaptive` (fps < 12 for 2 s -> maxLevel-1, N-1; fp
 Inputs: frame timestamps, budget. Outputs: decisions only. Cost: negligible. No heap.
 
 Wave 3 (agent K): `BudgetPolicy` + `Scheduler::shapeBudget(sharp01)` / `endFrame(read, deadlineHit)` cap blurry
-or repeatedly failing live frames to 12 ms (carry-over via the track resume position), `capBudget`,
+or repeatedly failing live frames to 33 ms (carry-over via the track resume position), `capBudget`,
 `allowC128Level1(worth, estMs)` (level-1 skip rule with decode1d `estimateLevel1Worth`).
 Tool `clip_replay` (needs api): real-time `.seclip` replay through `se_process_frame`, busy frames dropped;
 env `CAP/STREAK/FULL/SHARP` override the policy.

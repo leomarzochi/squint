@@ -37,7 +37,6 @@ Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 
 - Suites: still 1676 -> 1699, live 1582 -> 1605, zxing 155 / 143 same. No bucket lost reads. 0 false. ctest native 13/13, WASM 14/14, 0 warnings. 50k soaks 640x360 both seeds: 0 false.
 - gz: simd-st 273,683 / scalar 258,926 / mt 279,987 (budget 286,720).
 - Not checked: p95 gate (Mac loaded, all buckets up incl. clean; rerun quiet), 720p soak, scripts/ci.sh in full. js: 114 tests, typecheck, build, size budgets OK.
-- Next: QR on foil (8 of 24 starts never read).
 
 ## Wrinkled QR (2026-12-30)
 - `fitFinder` (own affine per finder), pinned mesh nodes, mesh before planar retries at >= 5 px modules, whole half-size frame finder search (phase 6, live only), `qrFirst` tracks go first after a deadline cut.
@@ -45,7 +44,19 @@ Last updated: 2026-12-30 (newest facts are under "Audit 2026-12-29", "Worn Code 
 - Suites vs bfd4f09: still 1699 -> 1701, live 1605 -> 1633, zxing 155 same / 143 -> 144. 0 false. Loss: blur-motion-12px 44 -> 43. ctest 13/13, WASM 14/14, js 114. 50k soaks 640x360 both seeds: 0 false.
 - gz: simd-st 275,057 / scalar 260,615 / mt 281,684.
 - **p95 gate broken, owner accepted:** negatives median 13 -> 24 ms, p95 46 -> 66; blur-motion-12px p95 54 -> 98; defocus-2 38 -> 50; small-1.2px 69 -> 87 (no frame limit).
-- Not checked: phone, WASM timing on clips, 720p soak, scripts/ci.sh in full.
+- Not checked: WASM timing on clips, 720p soak, scripts/ci.sh in full.
+
+## Faster damaged codes (2026-12-30, 2nd round)
+- Budget cap of failing / blurry frames 12 -> 33 ms (`BudgetPolicy::capMs`). Sharp live frames (`sharp01` >= 0.6): Code 128 blur stage after CLAHE / Sauvola and QR effort 1 (`stepLevel`, `kSteps1DSharp`); it took 5-22 ms / frame, 0 reads on 6 clips. CLAHE at level 1 for partials >= 4 symbols. Stretch only at low contrast.
+- QR: rubbed-off ink on mesh grids, fusion weighted by grid quality (was: first = worst grid of the frame), rival format resets it after 3 frames.
+- False read fixed (old, since mid-December, also in 0.3.0; soak seed 1 clip 1597): stitch N contradicted by complete structures with a failed checksum. Fixture c1597_seed1_f16_crop.pgm. Earlier soaks used other seeds: vary seeds.
+- First read, 33 ms, this Mac, 48 starts, mean / median: worn 896 / 856 -> 489 / 267, new wrinkled QR 528 / 360 -> 472 / 275, pen 202 / 65 -> 200 / 63, clean 47 / 11 -> 32 / 10, foil QR unchanged (16 of 48 never). 0 wrong.
+- Owner tested on phone (before the false-read fix): worn barcode great, wrinkled QR good.
+- Suites vs f25461c: still 1701 -> 1700, live 1633 -> 1630, zxing 155 / 144 same, 0 false. ctest 13/13, WASM 14/14. Soak 640x360 50k x 5 seeds: 0 false.
+- p95 vs f25461c on a quiet Mac, interleaved: all suspicious buckets within +2 %, most faster.
+- gz: simd-st 275,990 / scalar 261,739 / mt 282,855 (budget 286,720). js 114 passed, wrapper 31.5 KB, 0 WASM warnings.
+- Not checked: heat / battery on phone (more CPU while failing), 720p soak, scripts/ci.sh in full.
+- Next: QR on foil. Extra reads only through the ~28 ms deblur + re-find step at confidence 0.19: needs another idea.
 
 - **Going public (pending, repo PRIVATE):** old commits: author email -> GitHub no-reply (needs history rewrite + force push); drop owner's private photos from tree + history. zxing sample photos stay (owner OK). New commits already use the no-reply address.
 

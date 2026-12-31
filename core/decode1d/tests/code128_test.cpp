@@ -778,6 +778,25 @@ TEST_CASE("code128 soak repro 720p seed20261208: no edge-agree read of a bad-che
   CHECK(r.status != Status::Ok);
 }
 
+// Soak seed 1, clip 1597 frame 16 (10 symbols, bad checksum, live level 0): the stitch counted the stop pattern as an
+// 11th symbol and that code passed the checksum, although 4 scanlines saw the complete 10-symbol code fail it.
+// Fixture = the frame cropped at (40, 0).
+TEST_CASE("code128 soak repro seed1: no stitched read longer than the structure that failed its checksum") {
+  Frame fr;
+  REQUIRE(readPGM((std::string(SE_TEST_DATA_DIR) + "/decode1d/soak/c1597_seed1_f16_crop.pgm").c_str(), &fr));
+  Candidate c;
+  c.quad.p[0] = {27.f, 192.f}, c.quad.p[1] = {503.f, -20.f}, c.quad.p[2] = {522.f, 22.f}, c.quad.p[3] = {46.f, 234.f};
+  c.angleRad = -0.419f;
+  c.moduleEstimatePx = 3.84f;
+  Code128Options o;
+  o.noiseSigma = 4.8f;
+  std::vector<uint8_t> s(decodeCode128ScratchBytes(o));
+  Code128Info info;
+  const DecodeResult r = decodeCode128(fr.view(), c, o, nullptr, s.data(), s.size(), &info);
+  INFO("path ", info.acceptPath, " text ", std::string(r.text, size_t(r.textLen)));
+  CHECK(r.status != Status::Ok);
+}
+
 // Worn, creased label: the bars lean left at one end and right at the other, and light scratches cross every thin
 // scanline. Only the mean of the whole bar height along each bar's own lean (g_c128Wide) reads it.
 TEST_CASE("code128 worn creased label: full-height lines along the leaning bars") {

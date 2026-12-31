@@ -67,7 +67,6 @@ struct Item {
   float c128EdgeDensity = 0;  // L0 line-0 edge density (inverted-polarity gate)
   float c128Module = 0;       // L0 line-0 measured module, full-res px (0 = not measured)
   bool decoded = false;
-  bool qrSoftAdded = false;
   bool qrMeshTried = false;  // the QR warp-mesh fallback already ran for this item this frame
 };
 

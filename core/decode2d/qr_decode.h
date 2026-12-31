@@ -35,7 +35,7 @@ struct QrSoftCodewords {
   int version = 0, ecLevel = -1, mask = -1;
   bool mirrored = false;
   int numCodewords = 0;
-  float formatQuality = 0;  // 0..1
+  float quality = 0;  // mean codeword confidence, 0..1: best grid of the call, and its weight in the fusion
   Quad quad;
   int8_t bits[kQrFusionMaxCodewords * 8];
   uint8_t erased[kQrFusionMaxCodewords];
@@ -54,15 +54,18 @@ DecodeResult decodeQR(const ImageView& frame, const Candidate& c, const QrOption
 class QrFusionAccumulator {
  public:
   void reset();
-  // Adds one frame. A frame with a different key replaces the accumulator if it has at most one
-  // frame so far, otherwise it is ignored (returns false).
-  bool add(const QrSoftCodewords& f);
+  // Adds one grid, weighted by its quality squared. newFrame = false: another (better) grid of the last frame.
+  // A grid with a different key replaces the accumulator if that has at most one frame or if the key came up
+  // kRivalFrames times in a row, otherwise it is ignored (returns false).
+  bool add(const QrSoftCodewords& f, bool newFrame = true);
   DecodeResult tryDecode(const QrOptions& opt) const;
   int frames() const { return frames_; }
   int version() const { return version_; }
 
  private:
-  int version_ = 0, ecLevel_ = -1, mask_ = -1, n_ = 0, frames_ = 0;
+  static constexpr int kRivalFrames = 3;
+  int version_ = 0, ecLevel_ = -1, mask_ = -1, n_ = 0, frames_ = 0, rivals_ = 0;
+  int weight_ = 0;
   bool mirrored_ = false;
   Quad quad_;
   int16_t sum_[kQrFusionMaxCodewords * 8] = {};

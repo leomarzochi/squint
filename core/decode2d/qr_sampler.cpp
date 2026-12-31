@@ -695,6 +695,22 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
   // --- soft sampling
   const float h = p.footprint * 0.5f;
   static constexpr float kW[3] = {1, 2, 1};
+  // module centre in the image + its local Jacobian times k (the footprint is small, affine is exact enough)
+  auto place = [&](int r, int c, double k, double* xc, double* yc, double* jxu, double* jyu, double* jxv, double* jyv) {
+    if (p.mesh) {
+      float fx, fy, a, b, e, g;
+      mesh.map(c + 0.5f, r + 0.5f, &fx, &fy, &a, &b, &e, &g);
+      *xc = fx; *yc = fy; *jxu = a * k; *jyu = b * k; *jxv = e * k; *jyv = g * k;
+      return;
+    }
+    const double u0 = c + 0.5 + colOff[c], v0 = r + 0.5 + rowOff[r];
+    const double* m = H.m;
+    const double iw = 1.0 / (m[6] * u0 + m[7] * v0 + m[8]);
+    *xc = (m[0] * u0 + m[1] * v0 + m[2]) * iw;
+    *yc = (m[3] * u0 + m[4] * v0 + m[5]) * iw;
+    *jxu = (m[0] - *xc * m[6]) * iw * k; *jxv = (m[1] - *xc * m[7]) * iw * k;
+    *jyu = (m[3] - *yc * m[6]) * iw * k; *jyv = (m[4] - *yc * m[7]) * iw * k;
+  };
   int outOfFrame = 0;
   const ImageView* gm = nullptr;
   ImageView gmView;
@@ -718,21 +734,8 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
       float acc = 0;
       int glare = 0, sat = 0;
       bool oof = false;
-      // centre + local Jacobian of H (footprint is small, affine is exact enough)
       double xc, yc, jxu, jxv, jyu, jyv;
-      if (p.mesh) {
-        float fx, fy, a, b, e, g;
-        mesh.map(c + 0.5f, r + 0.5f, &fx, &fy, &a, &b, &e, &g);
-        xc = fx; yc = fy; jxu = a * h; jyu = b * h; jxv = e * h; jyv = g * h;
-      } else {
-        const double* m = H.m;
-        const double wq = m[6] * u0 + m[7] * v0 + m[8];
-        const double iw = 1.0 / wq;
-        xc = (m[0] * u0 + m[1] * v0 + m[2]) * iw;
-        yc = (m[3] * u0 + m[4] * v0 + m[5]) * iw;
-        jxu = (m[0] - xc * m[6]) * iw * h; jxv = (m[1] - xc * m[7]) * iw * h;
-        jyu = (m[3] - yc * m[6]) * iw * h; jyv = (m[4] - yc * m[7]) * iw * h;
-      }
+      place(r, c, h, &xc, &yc, &jxu, &jyu, &jxv, &jyv);
       for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i) {
           const double x = xc + ox + i * jxu + j * jxv;
@@ -860,7 +863,29 @@ bool sampleQrGrid(const ImageView& frame, const QrFinderTriple& f, int version, 
         csum += half;
         ++ccnt;
         const size_t i = static_cast<size_t>(r) * dim + c;
-        const float s = std::clamp((t - val[i]) / half, -1.0f, 1.0f);
+        float s = std::clamp((t - val[i]) / half, -1.0f, 1.0f);
+        // Mesh only (creased label): a crease rubs the ink off in a thin line, brighter than the paper. Where such a line
+        // crosses a light-looking module, judge it by what is left beside the line, at half confidence.
+        if (p.mesh && s < 0 && !erased[i]) {
+          double xc, yc, jxu, jxv, jyu, jyv;
+          place(r, c, 0.35 * 0.5, &xc, &yc, &jxu, &jyu, &jxv, &jyv);
+          float q[25];
+          int nq = 0, bright = 0;
+          for (int b = -2; b <= 2; ++b)
+            for (int a = -2; a <= 2; ++a) {
+              const double x = xc + a * jxu + b * jxv, y = yc + a * jyu + b * jyv;
+              if (!inFrame(frame, x, y)) continue;
+              q[nq] = bilinear(frame, static_cast<float>(x), static_cast<float>(y));
+              bright += q[nq++] > light + 0.5f * half;
+            }
+          constexpr int kBeside = 9;  // darkest samples
+          if (bright >= 3 && nq == 25) {
+            std::nth_element(q, q + kBeside, q + nq);
+            float lo = 0;
+            for (int k = 0; k < kBeside; ++k) lo += q[k];
+            s = 0.5f * std::clamp((t - lo / kBeside) / half, -1.0f, 1.0f);
+          }
+        }
         ring[r & 3][c] = erased[i] ? 0 : static_cast<int8_t>(std::lround(s * 127));
       }
     }

@@ -115,12 +115,15 @@ TEST_CASE("budget shaping: blurry and failing frames are capped, sharp frames ke
   // sharp live frame: full budget
   s.beginAt(1000.0, 33.0);
   CHECK_FALSE(s.shapeBudget(0.8f));
-  // blurry live frame: deadline moves to start + capMs
+  // fast device: the whole 33 ms fit between two frames at 20 fps, no cap
   s.beginAt(schedNowMs(), 33.0);
+  CHECK_FALSE(s.shapeBudget(0.1f));
+  // blurry live frame: deadline moves to start + capMs
+  s.beginAt(schedNowMs(), 60.0);
   CHECK(s.shapeBudget(0.1f));
   CHECK(s.capped());
-  CHECK(s.timeLeft() <= 0.4 * 33.0 + 0.01);
-  CHECK(s.timeLeft() > 0.4 * 33.0 - 5.0);
+  CHECK(s.timeLeft() <= 33.01);
+  CHECK(s.timeLeft() > 28.0);
   // slow device: long caller budget, the cap grows with it
   s.beginAt(schedNowMs(), 100.0);
   CHECK(s.shapeBudget(0.1f));
@@ -132,11 +135,11 @@ TEST_CASE("budget shaping: blurry and failing frames are capped, sharp frames ke
   CHECK(s.timeLeft() <= 5.01);
   // failure streak caps sharp frames too, a read resets it
   for (int i = 0; i < s.policy().failStreak; ++i) s.endFrame(false, true);
-  s.beginAt(schedNowMs(), 33.0);
+  s.beginAt(schedNowMs(), 60.0);
   CHECK(s.shapeBudget(0.9f));
   s.endFrame(true, false);
   CHECK(s.failStreak() == 0);
-  s.beginAt(schedNowMs(), 33.0);
+  s.beginAt(schedNowMs(), 60.0);
   CHECK_FALSE(s.shapeBudget(0.9f));
   // no deadline hit (e.g. nothing to do) does not grow the streak
   s.endFrame(false, false);
@@ -145,9 +148,9 @@ TEST_CASE("budget shaping: blurry and failing frames are capped, sharp frames ke
   BudgetPolicy p;
   p.fullEvery = 2;
   s.setPolicy(p);
-  s.beginAt(schedNowMs(), 33.0);
+  s.beginAt(schedNowMs(), 60.0);
   const bool a = s.shapeBudget(0.1f);
-  s.beginAt(schedNowMs(), 33.0);
+  s.beginAt(schedNowMs(), 60.0);
   const bool b = s.shapeBudget(0.1f);
   CHECK(a != b);
   // capBudget never extends

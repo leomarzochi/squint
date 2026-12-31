@@ -54,6 +54,7 @@ struct Track {
   int histN = 0;
   // multi-frame QR fusion (QR tracks only)
   uint32_t fusedSeq = 0;
+  float fusedQuality = 0;  // best grid added from frame fusedSeq
   QrFusionAccumulator fusion;
 
   PointF center() const { return quadCenter(quad); }

@@ -20,12 +20,12 @@ struct TierConfig {
 TierConfig tierConfig(int tier);
 
 // ---- Live budget shaping (agent K) --------------------------------------------------------------
-// Blurry or repeatedly failing frames used to spend the whole 30-33 ms budget, so the camera ran at
-// ~15 fps exactly when the user was moving. The policy caps those frames to `capMs`; the unfinished
+// Blurry or repeatedly failing frames would spend the whole 60-100 ms budget of slower devices, so the camera would
+// run at ~10 fps exactly when the user is moving. The policy caps those frames to `capMs`; the unfinished
 // cascade resumes on the next (fresh) frame through the tracker's resume position (carry-over).
 struct BudgetPolicy {
   float blurSharp = 0.25f;  // normalized sharpness (0..1) below which a frame counts as blurry
-  double capMs = 12.0;      // soft budget of a blurry / failing frame (never above the caller's budget); 0 = no cap and
+  double capMs = 33.0;      // soft budget of a blurry / failing frame (never above the caller's budget, fits 20 fps); 0 = no cap and
                             // no load adaptation (deterministic runs)
   double capShare = 0.4;    // the cap is at least this share of the caller's budget: slow devices get longer budgets
   int failStreak = 2;       // frames in a row that hit the deadline without a read -> cap sharp frames too
